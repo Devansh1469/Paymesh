@@ -1,0 +1,10 @@
+spring:
+  application:
+    name: ledger-service
+server:
+  port: 8081
+management: #Actuator
+  endpoints:
+    web:
+      exposure:
+        include: health,info

@@ -1,0 +1,10 @@
+spring:
+  application:
+    name: payment-service
+server:
+  port: 8080
+management: #Actuator
+  endpoints:
+    web:
+      exposure:
+        include: health,info

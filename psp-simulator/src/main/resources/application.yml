@@ -1,0 +1,10 @@
+spring:
+  application:
+    name: pspsimulator
+server:
+  port: 8082
+management: #Actuator
+  endpoints:
+    web:
+      exposure:
+        include: health,info
