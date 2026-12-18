@@ -1,4 +1,4 @@
-package com.paymesh.pspsimulator;
+package com.paymesh;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication; //@SpringBootConfiguration, @EnableAutoConfiguration, @ComponentScan
