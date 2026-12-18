@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: paymesh-postgres
+    environment:
+      POSTGRES_USER: paymesh
+      POSTGRES_PASSWORD: paymesh
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data #docker managed volume independent of the container to keep the data safe
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro #SQL file/Location inside the container/Read-only mount initialises the database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paymesh -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build: #add test and security scan later
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4 #checkout the repo
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin #Uses Eclipse Temurin JDK distribution, Temurin is a distribution of OpenJDK
+          java-version: 21
+          cache: maven #for caching dependencies
+
+      - name: Build and test
+        run: mvn -B verify #in batch mode
