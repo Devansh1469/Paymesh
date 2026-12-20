@@ -1,12 +1,11 @@
 package com.paymesh.ledger;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
-class LedgerServiceApplicationTests{
+// Starts the full context, which also applies the Flyway migrations to a clean database.
+class LedgerServiceApplicationTests extends PostgresTestSupport {
+
     @Test
-    void contextLoads(){
-        
+    void contextLoads() {
     }
 }

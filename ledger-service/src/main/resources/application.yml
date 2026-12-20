@@ -1,6 +1,11 @@
 spring:
   application:
     name: ledger-service
+  datasource:
+    # Defaults match infra/docker-compose.yml (host port 5433). Override via env in any other environment.
+    url: ${LEDGER_DB_URL:jdbc:postgresql://localhost:5433/ledger}
+    username: ${LEDGER_DB_USER:paymesh} # env_variable:default
+    password: ${LEDGER_DB_PASSWORD:paymesh}
 server:
   port: 8081
 management: #Actuator
