@@ -5,6 +5,7 @@ import static com.paymesh.payment.domain.PaymentStatus.FAILED;
 import static com.paymesh.payment.domain.PaymentStatus.PROCESSING;
 import static com.paymesh.payment.domain.PaymentStatus.SUCCEEDED;
 import static org.assertj.core.api.Assertions.assertThat;
+import org.junit.jupiter.api.Test;
 
 import java.util.Map;
 import java.util.Set;
@@ -34,5 +35,11 @@ class PaymentStatusTest {
     @MethodSource("everyPair")
     void transitionMatchesTheSpecification(PaymentStatus from, PaymentStatus to) {
         assertThat(from.canTransitionTo(to)).isEqualTo(ALLOWED.get(from).contains(to));
+    }
+
+    @Test
+    void onlySucceededAndFailedAreTerminal() {
+        assertThat(Stream.of(PaymentStatus.values()).filter(PaymentStatus::isTerminal))
+                .containsExactlyInAnyOrder(SUCCEEDED, FAILED);
     }
 }

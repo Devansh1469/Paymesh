@@ -60,8 +60,14 @@ public record Payment(
         return transition(PaymentStatus.SUCCEEDED, provider, null, clock);
     }
 
+    private static final int MAX_REASON_LENGTH = 255;
+
     public Payment fail(String reason, Clock clock) {
-        return transition(PaymentStatus.FAILED, null, reason, clock);
+        return transition(PaymentStatus.FAILED, null, truncate(reason), clock);
+    }
+
+    private static String truncate(String text) {
+        return text == null || text.length() <= MAX_REASON_LENGTH ? text : text.substring(0, MAX_REASON_LENGTH);
     }
 
     private Payment transition(PaymentStatus target, String provider, String reason, Clock clock) {

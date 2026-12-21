@@ -1,0 +1,19 @@
+package com.paymesh.payment.domain;
+
+import java.util.Optional;
+import java.util.UUID;
+
+/** Port for payment storage. */
+public interface PaymentRepository {
+
+    void insert(Payment payment);
+
+    /**
+     * Stores {@code next} only if the row is still in {@code previous}'s status (compare-and-set).
+     *
+     * @throws IllegalStateException if the stored status has moved, i.e. someone else changed it
+     */
+    void update(Payment previous, Payment next);
+
+    Optional<Payment> findById(UUID id);
+}
