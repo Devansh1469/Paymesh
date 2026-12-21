@@ -1,6 +1,10 @@
 spring:
   application:
     name: pspsimulator
+  threads:
+    virtual:
+      # Simulated latency blocks the request thread; virtual threads keep many slow calls cheap.
+      enabled: true
 server:
   port: 8082
 management: #Actuator
