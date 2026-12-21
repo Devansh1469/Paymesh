@@ -1,10 +1,27 @@
 spring:
   application:
     name: payment-service
+  datasource:
+    # Defaults match infra/docker-compose.yml (host port 5433). Override via env elsewhere.
+    url: ${PAYMENT_DB_URL:jdbc:postgresql://localhost:5433/payments}
+    username: ${PAYMENT_DB_USER:paymesh}
+    password: ${PAYMENT_DB_PASSWORD:paymesh}
+  threads:
+    virtual:
+      # PSP calls block. Virtual threads make that cheap, and since no DB connection is held
+      # during a call, the connection pool is not the limit on concurrent payments.
+      enabled: true
 server:
   port: 8080
-management: #Actuator
+management:
   endpoints:
     web:
       exposure:
         include: health,info
+paymesh:
+  psp:
+    simulator-url: ${PSP_SIMULATOR_URL:http://localhost:8082}
+    connect-timeout: 500ms
+    read-timeout: 2s
+    # Preference order until adaptive routing replaces the fixed-order selector.
+    providers: [alpha, bravo, charlie]

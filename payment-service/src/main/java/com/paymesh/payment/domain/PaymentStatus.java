@@ -17,4 +17,8 @@ public enum PaymentStatus {
             case SUCCEEDED, FAILED -> false;
         };
     }
+
+    public boolean isTerminal() {
+        return this == SUCCEEDED || this == FAILED;
+    }
 }
