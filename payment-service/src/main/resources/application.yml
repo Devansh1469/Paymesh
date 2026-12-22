@@ -25,3 +25,19 @@ paymesh:
     read-timeout: 2s
     # Preference order until adaptive routing replaces the fixed-order selector.
     providers: [alpha, bravo, charlie]
+  fee:
+    # Platform fee in basis points (200 = 2.00%), rounded half up to the nearest paise.
+    basis-points: 200
+  ledger:
+    url: ${LEDGER_URL:http://localhost:8081}
+    connect-timeout: 500ms
+    read-timeout: 2s
+    relay:
+      enabled: true
+      # Millis, because @Scheduled's string attributes take plain numbers on every Spring version.
+      poll-interval-millis: 1000
+      # Longer than both HTTP timeouts, so a slow delivery is not claimed twice.
+      lease: 30s
+      batch-size: 50
+      base-backoff: 1s
+      max-backoff: 5m

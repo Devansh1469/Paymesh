@@ -1,0 +1,103 @@
+package com.paymesh.payment.adapter.out.jdbc;
+
+import com.paymesh.common.money.Money;
+import com.paymesh.payment.domain.ledger.LedgerOutboxRepository;
+import com.paymesh.payment.domain.ledger.OutboxItem;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+@Repository
+class JdbcLedgerOutboxRepository implements LedgerOutboxRepository {
+
+    private static final int MAX_ERROR_LENGTH = 255;
+
+    private final JdbcClient jdbc;
+
+    JdbcLedgerOutboxRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public void enqueue(UUID paymentId, Money fee, Instant now) {
+        jdbc.sql("""
+                        INSERT INTO ledger_outbox (payment_id, fee_paise, next_attempt_at, created_at)
+                        VALUES (:paymentId, :fee, :now, :now)
+                        """)
+                .param("paymentId", paymentId)
+                .param("fee", fee.paise())
+                .param("now", Timestamps.toDb(now))
+                .update();
+    }
+
+    /**
+     * One statement claims and commits before any remote call is made. SKIP LOCKED lets
+     * concurrent relays take different rows instead of queueing behind each other, and the
+     * lease (next_attempt_at pushed forward) covers a relay that dies mid-delivery.
+     */
+    @Override
+    public List<OutboxItem> claimDue(Instant now, Duration lease, int limit) {
+        return jdbc.sql("""
+                        UPDATE ledger_outbox
+                           SET next_attempt_at = :leaseUntil, attempts = attempts + 1
+                         WHERE id IN (SELECT id FROM ledger_outbox
+                                       WHERE status = 'PENDING' AND next_attempt_at <= :now
+                                       ORDER BY id
+                                       LIMIT :limit
+                                         FOR UPDATE SKIP LOCKED)
+                     RETURNING id, payment_id, fee_paise, attempts
+                        """)
+                .param("leaseUntil", Timestamps.toDb(now.plus(lease)))
+                .param("now", Timestamps.toDb(now))
+                .param("limit", limit)
+                .query((rs, rowNum) -> new OutboxItem(
+                        rs.getLong("id"),
+                        rs.getObject("payment_id", UUID.class),
+                        Money.ofPaise(rs.getLong("fee_paise")),
+                        rs.getInt("attempts")))
+                .list();
+    }
+
+    // The status guard in these three keeps a finished row from being overwritten by a late writer.
+
+    @Override
+    public void markDone(long id, Instant now) {
+        jdbc.sql("""
+                        UPDATE ledger_outbox SET status = 'DONE', completed_at = :now, last_error = NULL
+                         WHERE id = :id AND status = 'PENDING'
+                        """)
+                .param("now", Timestamps.toDb(now))
+                .param("id", id)
+                .update();
+    }
+
+    @Override
+    public void reschedule(long id, Instant nextAttemptAt, String error) {
+        jdbc.sql("""
+                        UPDATE ledger_outbox SET next_attempt_at = :next, last_error = :error
+                         WHERE id = :id AND status = 'PENDING'
+                        """)
+                .param("next", Timestamps.toDb(nextAttemptAt))
+                .param("error", truncate(error))
+                .param("id", id)
+                .update();
+    }
+
+    @Override
+    public void markDead(long id, String error) {
+        jdbc.sql("""
+                        UPDATE ledger_outbox SET status = 'DEAD', last_error = :error
+                         WHERE id = :id AND status = 'PENDING'
+                        """)
+                .param("error", truncate(error))
+                .param("id", id)
+                .update();
+    }
+
+    private static String truncate(String text) {
+        return text == null || text.length() <= MAX_ERROR_LENGTH ? text : text.substring(0, MAX_ERROR_LENGTH);
+    }
+}

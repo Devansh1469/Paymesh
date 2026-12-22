@@ -1,11 +1,14 @@
 package com.paymesh.payment.application;
 
+import com.paymesh.common.money.Money;
+import com.paymesh.payment.domain.FeePolicy;
 import com.paymesh.payment.domain.IdempotencyRecord;
 import com.paymesh.payment.domain.IdempotencyRepository;
 import com.paymesh.payment.domain.Payment;
 import com.paymesh.payment.domain.PaymentAttempt;
 import com.paymesh.payment.domain.PaymentAttemptRepository;
 import com.paymesh.payment.domain.PaymentRepository;
+import com.paymesh.payment.domain.ledger.LedgerOutboxRepository;
 import com.paymesh.payment.domain.provider.ChargeOutcome;
 import com.paymesh.payment.domain.provider.ChargeRequest;
 import com.paymesh.payment.domain.provider.PaymentProvider;
@@ -26,7 +29,9 @@ public class PaymentService {
     private final PaymentRepository payments;
     private final PaymentAttemptRepository attempts;
     private final IdempotencyRepository keys;
+    private final LedgerOutboxRepository outbox;
     private final ProviderSelector selector;
+    private final FeePolicy fees;
     private final TransactionTemplate tx;
     private final Clock clock;
 
@@ -34,13 +39,17 @@ public class PaymentService {
             PaymentRepository payments,
             PaymentAttemptRepository attempts,
             IdempotencyRepository keys,
+            LedgerOutboxRepository outbox,
             ProviderSelector selector,
+            FeePolicy fees,
             TransactionTemplate tx,
             Clock clock) {
         this.payments = payments;
         this.attempts = attempts;
         this.keys = keys;
+        this.outbox = outbox;
         this.selector = selector;
+        this.fees = fees;
         this.tx = tx;
         this.clock = clock;
     }
@@ -108,7 +117,7 @@ public class PaymentService {
             // Only Unavailable falls through to the next provider; see ChargeOutcome.
             switch (outcome) {
                 case ChargeOutcome.Approved approved -> {
-                    return settle(payment, payment.succeed(provider.name(), clock));
+                    return settleSucceeded(payment, provider.name());
                 }
                 case ChargeOutcome.Declined declined -> {
                     return settle(payment, payment.fail("declined: " + declined.reason(), clock));
@@ -119,6 +128,21 @@ public class PaymentService {
             }
         }
         return settle(payment, payment.fail("no provider available", clock));
+    }
+
+    /**
+     * The status change and the ledger task commit together (transactional outbox). A payment
+     * can therefore never be SUCCEEDED without its ledger posting queued, and a ledger outage
+     * cannot undo a charge that already happened.
+     */
+    private Payment settleSucceeded(Payment previous, String provider) {
+        Payment next = previous.succeed(provider, clock);
+        Money fee = fees.feeFor(next.amount());
+        tx.executeWithoutResult(status -> {
+            payments.update(previous, next);
+            outbox.enqueue(next.id(), fee, clock.instant());
+        });
+        return next;
     }
 
     /** The contract says providers must not throw. If one does anyway, fail over instead of stranding the payment. */
