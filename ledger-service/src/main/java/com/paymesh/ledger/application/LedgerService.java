@@ -87,6 +87,12 @@ public class LedgerService {
         return new Balance(accountId, account.balance(totals.debits(), totals.credits()), at);
     }
 
+    @Transactional(readOnly = true)
+    public Account findAccount(String ownerRef, AccountType type) {
+        return accounts.findByOwnerAndType(ownerRef, type).orElseThrow(
+                () -> new NotFoundException("%s account for owner '%s' not found".formatted(type, ownerRef)));
+    }
+
     private void requireKnownAccounts(JournalEntry entry) {
         Set<UUID> wanted = entry.postings().stream().map(Posting::accountId).collect(Collectors.toSet());
         Set<UUID> missing = new HashSet<>(wanted);

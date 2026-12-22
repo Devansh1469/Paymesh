@@ -5,7 +5,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-@SpringBootTest
+// The relay's timer is off so tests call it explicitly and stay deterministic.
+@SpringBootTest(properties = "paymesh.ledger.relay.enabled=false")
 public abstract class PostgresTestSupport {
 
     // One container for the whole test JVM; same major version as infra/docker-compose.yml.

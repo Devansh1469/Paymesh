@@ -1,5 +1,6 @@
 package com.paymesh.ledger.adapter.in.web;
 
+import com.paymesh.ledger.domain.AccountType;
 import com.paymesh.ledger.adapter.in.web.ApiModels.AccountResponse;
 import com.paymesh.ledger.adapter.in.web.ApiModels.BalanceResponse;
 import com.paymesh.ledger.adapter.in.web.ApiModels.JournalEntryResponse;
@@ -50,6 +51,11 @@ class LedgerController {
     @GetMapping("/accounts/{id}/balance")
     BalanceResponse getBalance(@PathVariable UUID id, @RequestParam(required = false) Instant at) {
         return BalanceResponse.from(ledger.balance(id, at));
+    }
+
+    @GetMapping("/accounts")
+    AccountResponse findAccount(@RequestParam String ownerRef, @RequestParam AccountType type) {
+        return AccountResponse.from(ledger.findAccount(ownerRef, type));
     }
 
     @PostMapping("/journal-entries")
