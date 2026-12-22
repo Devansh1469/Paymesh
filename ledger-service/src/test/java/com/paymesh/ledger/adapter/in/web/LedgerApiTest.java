@@ -99,6 +99,24 @@ class LedgerApiTest extends PostgresTestSupport {
     }
 
     @Test
+    void findsAnAccountByOwnerAndType() throws Exception {
+        String owner = UUID.randomUUID().toString();
+        mvc.perform(post("/accounts").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ownerRef\":\"%s\",\"type\":\"MERCHANT\"}".formatted(owner)))
+                .andExpect(status().isCreated());
+
+        mvc.perform(get("/accounts").param("ownerRef", owner).param("type", "MERCHANT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ownerRef").value(owner));
+    }
+
+    @Test
+    void lookupOfAMissingAccountIsNotFound() throws Exception {
+        mvc.perform(get("/accounts").param("ownerRef", UUID.randomUUID().toString()).param("type", "MERCHANT"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void unknownAccountIsNotFound() throws Exception {
         mvc.perform(get("/accounts/{id}/balance", UUID.randomUUID()))
                 .andExpect(status().isNotFound());

@@ -13,6 +13,8 @@ public interface AccountRepository {
 
     Optional<Account> findById(UUID id);
 
+    Optional<Account> findByOwnerAndType(String ownerRef, AccountType type);
+
     /** The subset of ids that exist, so callers can report every unknown account at once. */
     Set<UUID> findExistingIds(Collection<UUID> ids);
 }

@@ -60,6 +60,18 @@ class JdbcAccountRepository implements AccountRepository {
                 .list());
     }
 
+    @Override
+    public Optional<Account> findByOwnerAndType(String ownerRef, AccountType type) {
+        return jdbc.sql("""
+                        SELECT id, owner_ref, type, created_at FROM accounts
+                         WHERE owner_ref = :ownerRef AND type = :type
+                        """)
+                .param("ownerRef", ownerRef)
+                .param("type", type.name())
+                .query(JdbcAccountRepository::map)
+                .optional();
+    }
+
     private static Account map(ResultSet rs, int rowNum) throws SQLException {
         return new Account(
                 rs.getObject("id", UUID.class),
