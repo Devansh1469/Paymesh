@@ -92,6 +92,7 @@ services:
       PSP_SIMULATOR_URL: http://psp-simulator:8082
       LEDGER_URL: http://ledger-service:8081
       REDIS_HOST: redis
+      PAYMESH_ROUTING_STRATEGY: ${ROUTING_STRATEGY:-adaptive}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:

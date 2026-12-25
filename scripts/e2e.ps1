@@ -16,7 +16,8 @@ param(
     [string]$PaymentUrl = "http://localhost:8080",
     [string]$LedgerUrl = "http://localhost:8081",
     [string]$PspUrl = "http://localhost:8082",
-    [switch]$IncludeLedgerOutage
+    [switch]$IncludeLedgerOutage,
+    [switch]$IncludeRedisOutage
 )
 
 $ErrorActionPreference = "Stop"
@@ -97,28 +98,32 @@ try {
     }
     if ($script:failures -gt 0) { throw "stack is not up; start it before running this script" }
 
-    Write-Host "`n== 2. Make the simulator deterministic and take baselines ==" -ForegroundColor Cyan
-    foreach ($psp in "alpha", "bravo", "charlie") { Set-Psp $psp "UP" }
-    $alphaBefore = Get-Balance "alpha" "PSP_CLEARING"
-    $bravoBefore = Get-Balance "bravo" "PSP_CLEARING"
+        Write-Host "`n== 2. Make the simulator deterministic and take baselines ==" -ForegroundColor Cyan
+    $pspNames = @("alpha", "bravo", "charlie")
+    foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
+    $clearingBefore = @{}
+    foreach ($psp in $pspNames) { $clearingBefore[$psp] = Get-Balance $psp "PSP_CLEARING" }
     $feeBefore = Get-Balance "paymesh" "PLATFORM_FEE"
     Write-Host "  merchant for this run: $merchant"
 
-    Write-Host "`n== 3. A normal payment goes to the first provider ==" -ForegroundColor Cyan
+    Write-Host "`n== 3. A normal payment succeeds ==" -ForegroundColor Cyan
     $p1 = New-Payment "e2e-$run-1" 49900
     Assert-That ($p1.Status -eq 201) "created (HTTP 201)"
     Assert-That ($p1.Json.status -eq "SUCCEEDED") "payment succeeded"
-    Assert-That ($p1.Json.provider -eq "alpha") "routed to alpha"
+    Write-Host "  routed to $($p1.Json.provider)"
 
-    Write-Host "`n== 4. alpha goes down: the payment fails over ==" -ForegroundColor Cyan
+    Write-Host "`n== 4. Two of three providers go down: the payment still succeeds ==" -ForegroundColor Cyan
     Set-Psp "alpha" "DOWN"
+    Set-Psp "bravo" "DOWN"
     $p2 = New-Payment "e2e-$run-2" 19900
     Assert-That ($p2.Status -eq 201) "created (HTTP 201)"
     Assert-That ($p2.Json.status -eq "SUCCEEDED") "payment still succeeded"
-    Assert-That ($p2.Json.provider -eq "bravo") "routed to bravo"
-    Assert-That (@($p2.Json.attempts).Count -eq 2) "two attempts recorded"
-    Assert-That ($p2.Json.attempts[0].provider -eq "alpha" -and $p2.Json.attempts[0].outcome -eq "UNAVAILABLE") `
-        "first attempt was alpha, unavailable"
+    Assert-That ($p2.Json.provider -eq "charlie") "ended up on the only healthy provider"
+    $attempts = @($p2.Json.attempts)
+    Assert-That ($attempts[$attempts.Count - 1].outcome -eq "APPROVED") "the last attempt was the approval"
+    $failedFirst = @($attempts | Where-Object { $_.outcome -eq "UNAVAILABLE" }).Count
+    Assert-That ($failedFirst -eq ($attempts.Count - 1)) "every earlier attempt failed over"
+    Write-Host "  attempts: $(($attempts | ForEach-Object { "$($_.provider):$($_.outcome)" }) -join ', ')"
 
     Write-Host "`n== 5. Retries are safe ==" -ForegroundColor Cyan
     $replay = New-Payment "e2e-$run-2" 19900
@@ -132,15 +137,20 @@ try {
     $expectedMerchant = [long]68404
     $converged = Wait-Until { (Get-Balance $merchant "MERCHANT") -eq $expectedMerchant } 30
     Assert-That $converged "merchant balance reaches $expectedMerchant paise"
-    $alphaDelta = (Get-Balance "alpha" "PSP_CLEARING") - $alphaBefore
-    $bravoDelta = (Get-Balance "bravo" "PSP_CLEARING") - $bravoBefore
+    # Which provider got the first payment is up to the router, so the expectation follows the response.
+    $expected = @{ alpha = [long]0; bravo = [long]0; charlie = [long]0 }
+    $expected[$p1.Json.provider] += 49900
+    $expected[$p2.Json.provider] += 19900
+    $clearingTotal = [long]0
+    foreach ($psp in $pspNames) {
+        $delta = (Get-Balance $psp "PSP_CLEARING") - $clearingBefore[$psp]
+        $clearingTotal += $delta
+        Assert-That ($delta -eq $expected[$psp]) "$psp clearing grew by $($expected[$psp])"
+    }
     $feeDelta = (Get-Balance "paymesh" "PLATFORM_FEE") - $feeBefore
     $merchantNow = Get-Balance $merchant "MERCHANT"
-    Assert-That ($alphaDelta -eq 49900) "alpha clearing grew by 49900"
-    Assert-That ($bravoDelta -eq 19900) "bravo clearing grew by 19900"
     Assert-That ($feeDelta -eq 1396) "platform fee grew by 1396"
-    Assert-That (($alphaDelta + $bravoDelta) -eq ($merchantNow + $feeDelta)) `
-        "money is conserved: PSP clearing = merchant + fee"
+    Assert-That ($clearingTotal -eq ($merchantNow + $feeDelta)) "money is conserved: PSP clearing = merchant + fee"
 
     if ($IncludeLedgerOutage) {
         Write-Host "`n== 7. The ledger is down: payments still succeed and are queued ==" -ForegroundColor Cyan
@@ -153,6 +163,17 @@ try {
         # 10000 -> fee 200, net 9800. The relay retries with backoff, so allow time.
         $caughtUp = Wait-Until { (Get-Balance $merchant "MERCHANT") -eq ($expectedMerchant + 9800) } 120
         Assert-That $caughtUp "the queued posting reached the ledger after it recovered"
+    }
+
+        if ($IncludeRedisOutage) {
+        Write-Host "`n== 8. Redis is down: routing falls back and payments still succeed ==" -ForegroundColor Cyan
+        docker compose -f $composeFile stop redis | Out-Null
+        $p4 = New-Payment "e2e-$run-4" 5000
+        Assert-That ($p4.Status -eq 201 -and $p4.Json.status -eq "SUCCEEDED") "payment succeeded while Redis was down"
+        docker compose -f $composeFile start redis | Out-Null
+        Start-Sleep -Seconds 8   # a little longer than the 5s cooldown, so routing probes Redis again
+        $p5 = New-Payment "e2e-$run-5" 5000
+        Assert-That ($p5.Status -eq 201 -and $p5.Json.status -eq "SUCCEEDED") "payment succeeded after Redis came back"
     }
 }
 finally {
