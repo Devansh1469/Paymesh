@@ -37,6 +37,17 @@ paymesh:
     read-timeout: 2s
     # Preference order until adaptive routing replaces the fixed-order selector.
     providers: [alpha, bravo, charlie]
+  routing:
+    # fixed: providers tried in the configured order. adaptive: ranked on live statistics.
+    strategy: adaptive
+    # Calls needed in a window before it is trusted (see ADR-0008).
+    min-samples: 10
+    availability-exponent: 4
+    latency-reference-millis: 500
+    min-score: 0.01
+    # After a Redis failure, routing skips Redis for this long, so a dead Redis
+    # does not add its timeout to every payment.
+    redis-cooldown: 5s
   fee:
     # Platform fee in basis points (200 = 2.00%), rounded half up to the nearest paise.
     basis-points: 200
@@ -53,3 +64,4 @@ paymesh:
       batch-size: 50
       base-backoff: 1s
       max-backoff: 5m
+    
