@@ -29,15 +29,39 @@ all money movement.
   from load-test results.
 
 ## 6. High-level architecture
-(Diagram to be added in Phase 1.)
+Two services, each with its own database, communicate only over HTTP:
+
+- `payment-service` accepts payments, claims the idempotency key, routes across providers
+  with failover, and settles the payment together with an outbox row.
+- `ledger-service` records balanced, append-only journal entries and derives balances.
+- `psp-simulator` stands in for the providers and can be degraded or killed at runtime.
+
+A relay inside `payment-service` delivers outbox rows to the ledger with retries.
+(See the diagram in the README.)
 
 ## 7. Key design decisions
 See `docs/adr/`.
 
-## 8. Failure scenarios (to be filled as we build)
-- Provider times out after charging the customer
-- Service crashes between provider call and ledger write
-- Duplicate request while the first is still in flight
+## 8. Failure scenarios
+| Scenario | Behaviour |
+|---|---|
+| A provider is unavailable | Fail over to the next provider; every attempt is recorded |
+| A provider declines | Final. No failover, so the customer cannot be charged twice |
+| Duplicate request (retry) | Original payment returned (HTTP 200) |
+| Duplicate while the first is running | Database arbitrates; the second gets 409 with Retry-After |
+| Same key, different request | Rejected (HTTP 422) |
+| Ledger is down | Payment succeeds; posting stays queued and is retried with backoff |
+| Ledger rejects an entry for good | Row is marked DEAD and needs a person; never retried |
+| Relay crashes after the ledger accepted | Redelivered; the ledger deduplicates by reference |
+| Two relays run at once | Rows are leased with `SKIP LOCKED`, so none is delivered twice |
+
 
 ## 9. Open questions
 - Sharding strategy for the ledger at scale
+
+### Known gaps
+- A crash after a provider approves but before the payment is settled leaves a PROCESSING
+  payment (retries get 409). A recovery sweeper and reconciliation will close this.
+- A provider timeout can hide a successful charge. Per-attempt references make the provider
+  side safe to retry; reconciliation will detect the rest.
+- Overdraft prevention is not implemented; it needs per-account serialisation.
