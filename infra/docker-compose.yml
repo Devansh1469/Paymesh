@@ -81,6 +81,9 @@ services:
         condition: service_healthy
       psp-simulator:
         condition: service_healthy
+      # Start order only. At runtime the routing code treats Redis as optional.
+      redis:
+        condition: service_healthy
     environment:
       JAVA_OPTS: -Xmx256m
       PAYMENT_DB_URL: jdbc:postgresql://postgres:5432/payments
@@ -88,6 +91,7 @@ services:
       PAYMENT_DB_PASSWORD: ${POSTGRES_PASSWORD:-paymesh}
       PSP_SIMULATOR_URL: http://psp-simulator:8082
       LEDGER_URL: http://ledger-service:8081
+      REDIS_HOST: redis
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
@@ -96,6 +100,19 @@ services:
       timeout: 3s
       retries: 20
       start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    container_name: paymesh-redis
+    # Routing statistics only: no persistence, bounded memory, least-recently-used eviction if full.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   pgdata:
