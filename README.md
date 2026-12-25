@@ -1,47 +1,113 @@
 # Paymesh
 
-![CI](https://github.com/Devansh1469/paymesh/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/Devansh1469/Paymesh/actions/workflows/ci.yml/badge.svg)
 
 A payment orchestrator with a self-verifying ledger.
 
-Paymesh sits in front of multiple payment providers (PSPs), routes each payment
-to the best one using live health data, fails over automatically, and records
-every rupee in an append-only double-entry ledger that continuously proves
-its own correctness.
+Paymesh sits in front of several payment providers (PSPs), fails over when one is
+unavailable, never charges twice for the same request, and records every rupee in an
+append-only double-entry ledger whose rules are enforced by the database itself.
 
-> **Status:** Phase 0 (foundation). Work in progress.
+> **Status:** Phase 1 (MVP) complete. Adaptive routing, circuit breakers and continuous
+> verification are next (see the roadmap).
 
-## Highlights (planned)
-- Adaptive routing across multiple PSPs with circuit breakers and failover
-- Idempotent payment APIs (safe retries, no double charges)
-- Append-only double-entry ledger with event sourcing and time-travel queries
-- Background invariant checker and provider reconciliation
-- Chaos and load testing with published results
+## What works today
+- **Idempotent payments.** `POST /payments` needs an `Idempotency-Key`. A retry returns the original
+  payment, a concurrent duplicate is resolved by the database, and reusing a key for a different
+  request is rejected.
+- **PSP failover.** Providers are tried in order. Only a technical failure moves to the next one;
+  an issuer decline is final, because retrying it elsewhere could double-charge.
+- **Append-only ledger.** Balanced entries only (checked in the domain and again by a deferred
+  constraint trigger at commit). Updates, deletes and truncates are rejected by the database.
+  Balances are derived from postings, and can be read as of a past instant.
+- **No lost bookkeeping.** A succeeded payment and its ledger posting are queued in one local
+  transaction (transactional outbox) and delivered with retries and backoff. A ledger outage
+  delays the books and never fails a payment.
+- **Tested against real infrastructure.** Integration tests run on PostgreSQL in Testcontainers,
+  including 16-thread races on both idempotency paths, and an end-to-end script proves the
+  whole flow on the running stack.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    M([Merchant]) -- "POST /payments<br/>Idempotency-Key" --> P[payment-service]
+    P -- charge, with failover --> S["psp-simulator<br/>alpha / bravo / charlie"]
+    P --- PDB[("payments DB<br/>payments, attempts,<br/>idempotency keys, outbox")]
+    P -. "outbox relay (retries)" .-> L[ledger-service]
+    L --- LDB[("ledger DB<br/>accounts, entries,<br/>postings")]
+```
+
+Each service owns its database and they only talk over HTTP. Both services use ports and
+adapters: the domain has no framework imports, and the database and HTTP clients sit behind
+interfaces.
+
+## Run it
+
+Prerequisites: Docker. (JDK 21 and Maven 3.9+ only to build and test outside Docker.)
+
+```bash
+docker compose -f infra/docker-compose.yml --profile app up -d --build --wait
+```
+
+| | |
+|---|---|
+| Payment API (Swagger UI) | http://localhost:8080/swagger-ui.html |
+| Ledger API (Swagger UI) | http://localhost:8081/swagger-ui.html |
+| PSP simulator admin | http://localhost:8082/admin/psps |
+
+Try the failover yourself (PowerShell):
+
+```powershell
+$body = '{"merchantId":"merchant-1","amountPaise":49900,"method":"UPI"}'
+Invoke-RestMethod -Method Post -Uri http://localhost:8080/payments -ContentType application/json -Headers @{"Idempotency-Key"="demo-1"} -Body $body
+
+# kill provider alpha, then pay again with a new key
+Invoke-RestMethod -Method Put -Uri http://localhost:8082/admin/psps/alpha -ContentType application/json -Body '{"errorPercent":0,"declinePercent":0,"minLatencyMillis":0,"maxLatencyMillis":0,"mode":"DOWN"}'
+Invoke-RestMethod -Method Post -Uri http://localhost:8080/payments -ContentType application/json -Headers @{"Idempotency-Key"="demo-2"} -Body $body
+```
+
+The second response shows `alpha UNAVAILABLE` followed by `bravo APPROVED` in `attempts`.
+
+### End-to-end proof
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\e2e.ps1 -IncludeLedgerOutage
+```
+
+It pays, kills a provider, retries with the same key, checks the ledger balances and money
+is conserved, then stops the ledger, pays, restarts it, and checks the queued posting arrives.
+
+## Tests
+
+```bash
+mvn verify          # unit + integration tests (Docker must be running for Testcontainers)
+```
+
+## Design decisions
+
+| ADR | Decision |
+|---|---|
+| [0001](docs/adr/0001-store-money-as-integer-paise.md) | Money is integer paise, never floating point |
+| [0002](docs/adr/0002-append-only-ledger-with-derived-balances.md) | Append-only ledger, balances derived from postings |
+| [0003](docs/adr/0003-jdbc-over-jpa-for-the-ledger.md) | Explicit SQL instead of JPA for the ledger |
+| [0004](docs/adr/0004-idempotent-posting-by-reference.md) | Ledger entries are idempotent by caller reference |
+| [0005](docs/adr/0005-model-provider-outcomes-explicitly.md) | PSP outcomes are a sealed type; only outages trigger failover |
+| [0006](docs/adr/0006-idempotency-claim-without-a-long-transaction.md) | Idempotency by claim row, no transaction across PSP calls |
+| [0007](docs/adr/0007-transactional-outbox-for-ledger-postings.md) | Transactional outbox for ledger postings |
+
+See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
+
+## Roadmap
+
+- [x] **Phase 1, MVP:** ledger, idempotent payments, simulated PSPs with failover, outbox to the ledger
+- [ ] **Phase 2, core:** adaptive routing on live success rates (Redis), circuit breakers, rule engine, Kafka transport for the outbox, continuous invariant verifier, time-travel queries
+- [ ] **Phase 3, polish:** webhooks, reconciliation, refunds, Grafana dashboards, a real PSP sandbox adapter, chaos and load tests with published numbers
 
 ## Tech stack
-Java 21, Spring Boot 3, PostgreSQL, Redis, Kafka, Resilience4j,
-Docker, Prometheus/Grafana, Testcontainers, k6
-
-## Repository layout
-| Module | Purpose |
-|---|---|
-| `common` | Shared domain types (e.g. `Money`) |
-| `payment-service` | Payment API, idempotency, routing, provider adapters |
-| `ledger-service` | Accounts, journal entries, balances |
-| `psp-simulator` | Fake payment providers with configurable failures |
-| `infra` | Docker Compose and monitoring config |
-| `docs` | Design doc and architecture decision records |
-
-## Running locally
-Prerequisites: JDK 21, Maven 3.9+, Docker.
-
-    docker compose -f infra/docker-compose.yml up -d   # start PostgreSQL
-    mvn verify                                         # build and test
-
-## Documentation
-- [Design document](docs/DESIGN.md)
-- [Architecture decisions](docs/adr)
+Java 21, Spring Boot 4, PostgreSQL 16, Flyway, Testcontainers, Docker.
+Planned: Redis, Kafka, Resilience4j, Prometheus/Grafana, k6.
 
 ## Disclaimer
-Paymesh is an engineering project. It uses simulated providers and virtual
-money. It does not process real payments.
+Paymesh is an engineering project. It uses simulated providers and virtual money. It does not
+process real payments.
