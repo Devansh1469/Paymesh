@@ -10,12 +10,17 @@ public record RoutingProperties(
         double availabilityExponent,
         double latencyReferenceMillis,
         double minScore,
-        Duration redisCooldown) {
+        Duration redisCooldown,
+        Circuit circuit) {
 
     public enum Strategy {
         /** Providers in the configured order. The baseline that adaptive routing is measured against. */
         FIXED,
-        /** Providers ranked on live statistics. */
+        /** Providers ranked on live statistics, with a circuit breaker per provider. */
         ADAPTIVE
     }
+
+    /** Per-provider circuit breaker settings (see ADR-0010). */
+    public record Circuit(
+            int windowSize, int minimumCalls, int failureRatePercent, Duration openDuration, int halfOpenCalls) {}
 }
