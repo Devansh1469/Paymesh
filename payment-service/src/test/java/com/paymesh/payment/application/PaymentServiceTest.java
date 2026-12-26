@@ -128,4 +128,15 @@ class PaymentServiceTest extends PostgresTestSupport {
         assertThatThrownBy(() -> payments.create(different)).isInstanceOf(IdempotencyKeyMismatchException.class);
         assertThat(alpha.calls()).isEqualTo(1);
     }
+
+    @Test
+    void failsImmediatelyWhenRoutingOffersNoProviderAtAll() {
+        selector.use(); // e.g. every circuit is open
+
+        PaymentResult result = payments.create(command(newKey()));
+
+        assertThat(result.view().payment().status()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(result.view().payment().failureReason()).isEqualTo("no provider available");
+        assertThat(result.view().attempts()).isEmpty();
+    }
 }
