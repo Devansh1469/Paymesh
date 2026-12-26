@@ -48,6 +48,15 @@ paymesh:
     # After a Redis failure, routing skips Redis for this long, so a dead Redis
     # does not add its timeout to every payment.
     redis-cooldown: 5s
+    # Per-provider circuit breaker (see ADR-0010): opens once at least `minimum-calls` of the last
+    # `window-size` calls are seen and `failure-rate-percent` of them failed, stays open for
+    # `open-duration`, then lets `half-open-calls` probes through.
+    circuit:
+      window-size: 20
+      minimum-calls: 10
+      failure-rate-percent: 50
+      open-duration: 10s
+      half-open-calls: 3
   fee:
     # Platform fee in basis points (200 = 2.00%), rounded half up to the nearest paise.
     basis-points: 200

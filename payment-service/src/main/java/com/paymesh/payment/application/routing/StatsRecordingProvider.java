@@ -33,6 +33,11 @@ public final class StatsRecordingProvider implements PaymentProvider {
     }
 
     @Override
+    public boolean isAvailable() {
+        return delegate.isAvailable();
+    }
+
+    @Override
     public ChargeOutcome charge(ChargeRequest request) {
         long startedAt = System.nanoTime();
         ChargeOutcome outcome;

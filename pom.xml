@@ -30,6 +30,7 @@
         <!-- Pin the test JVM to UTC; avoids legacy zone names (e.g. Asia/Calcutta) being rejected by Postgres. -->
         <argLine>-Duser.timezone=UTC</argLine>
         <springdoc.version>3.0.3</springdoc.version>
+        <resilience4j.version>2.4.0</resilience4j.version>
     </properties>
 
     <dependencyManagement>
@@ -43,6 +44,11 @@
                 <groupId>org.springdoc</groupId>
                 <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
                 <version>${springdoc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-circuitbreaker</artifactId>
+                <version>${resilience4j.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

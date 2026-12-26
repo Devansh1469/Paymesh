@@ -3,6 +3,8 @@ package com.paymesh.payment.config;
 import com.paymesh.payment.application.routing.CooldownGate;
 import com.paymesh.payment.domain.routing.ProviderScorer;
 import com.paymesh.payment.domain.routing.ScoringPolicy;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.time.Clock;
 import java.util.Random;
 import java.util.random.RandomGenerator;
@@ -35,5 +37,22 @@ class RoutingConfig {
     @Bean
     RandomGenerator routingRandom() {
         return new Random();
+    }
+
+    @Bean
+    CircuitBreakerRegistry circuitBreakerRegistry(RoutingProperties props) {
+        RoutingProperties.Circuit circuit = props.circuit();
+        CircuitBreakerConfig config = CircuitBreakerConfig.custom()
+                .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
+                .slidingWindowSize(circuit.windowSize())
+                .minimumNumberOfCalls(circuit.minimumCalls())
+                .failureRateThreshold(circuit.failureRatePercent())
+                .waitDurationInOpenState(circuit.openDuration())
+                .permittedNumberOfCallsInHalfOpenState(circuit.halfOpenCalls())
+                // Routing stops calling an open provider, so nothing would ever trigger the move to
+                // half-open on its own. The timer-driven transition is what lets a provider recover.
+                .automaticTransitionFromOpenToHalfOpenEnabled(true)
+                .build();
+        return CircuitBreakerRegistry.of(config);
     }
 }

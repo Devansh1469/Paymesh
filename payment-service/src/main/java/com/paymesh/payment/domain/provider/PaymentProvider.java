@@ -12,4 +12,13 @@ public interface PaymentProvider {
     String name();
 
     ChargeOutcome charge(ChargeRequest request);
+
+    /**
+     * Whether the provider currently accepts calls. Always true for a plain adapter; decorators
+     * such as a circuit breaker can say no, so routing can skip the provider instead of
+     * spending a failed attempt on it.
+     */
+    default boolean isAvailable() {
+        return true;
+    }
 }
