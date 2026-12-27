@@ -5,8 +5,9 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-// The relay's timer is off so tests call it explicitly and stay deterministic.
-@SpringBootTest(properties = "paymesh.ledger.relay.enabled=false")
+// The relay's timer is off so tests call it explicitly and stay deterministic, and topic creation
+// is off because these tests have no broker (the Kafka gateway has its own test with a real one).
+@SpringBootTest(properties = {"paymesh.ledger.relay.enabled=false", "spring.kafka.admin.auto-create=false"})
 public abstract class PostgresTestSupport {
 
     // One container for the whole test JVM; same major version as infra/docker-compose.yml.

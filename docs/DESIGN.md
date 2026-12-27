@@ -54,6 +54,11 @@ See `docs/adr/`.
 | Ledger rejects an entry for good | Row is marked DEAD and needs a person; never retried |
 | Relay crashes after the ledger accepted | Redelivered; the ledger deduplicates by reference |
 | Two relays run at once | Rows are leased with `SKIP LOCKED`, so none is delivered twice |
+| Kafka is down | Payments succeed; captures stay in the outbox (bounded send waits, one probe per poll) and are published when Kafka returns |
+| Ledger consumer is down | Events wait in the topic and are booked after it restarts |
+| Duplicate event (relay retry, redelivery) | Booked once: the ledger's entry reference absorbs it |
+| Poison event (unparseable, invalid, conflicting) | Dead-letter topic immediately; the partition keeps moving |
+| Ledger database is down | Consumer retries with backoff for up to 5 minutes, then dead-letters the event |
 
 
 ## 9. Open questions
@@ -65,3 +70,6 @@ See `docs/adr/`.
 - A provider timeout can hide a successful charge. Per-attempt references make the provider
   side safe to retry; reconciliation will detect the rest.
 - Overdraft prevention is not implemented; it needs per-account serialisation.
+- - Dead letters (the dead-letter topic and DEAD outbox rows) have no automated replay. To inspect:
+  `docker exec paymesh-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic payments.captured.v1.dlt --from-beginning --timeout-ms 10000`.
+  After fixing the cause, publish the payloads back to `payments.captured.v1`; the ledger absorbs any that were already booked.
