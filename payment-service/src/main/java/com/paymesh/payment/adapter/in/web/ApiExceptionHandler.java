@@ -4,6 +4,8 @@ import com.paymesh.payment.application.IdempotencyKeyMismatchException;
 import com.paymesh.payment.application.PaymentNotFoundException;
 import com.paymesh.payment.application.RequestInProgressException;
 import com.paymesh.payment.domain.PaymentValidationException;
+import com.paymesh.payment.application.rules.RuleNotFoundException;
+import com.paymesh.payment.domain.rules.RuleValidationException;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
@@ -40,6 +42,16 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(PaymentNotFoundException.class)
     ProblemDetail onNotFound(PaymentNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "Not found", ex.getMessage());
+    }
+
+    @ExceptionHandler(RuleValidationException.class)
+    ProblemDetail onRuleInvalid(RuleValidationException ex) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "Routing rule invalid", ex.getMessage());
+    }
+
+    @ExceptionHandler(RuleNotFoundException.class)
+    ProblemDetail onRuleNotFound(RuleNotFoundException ex) {
         return problem(HttpStatus.NOT_FOUND, "Not found", ex.getMessage());
     }
 
