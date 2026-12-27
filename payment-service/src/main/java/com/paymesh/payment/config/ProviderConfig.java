@@ -7,6 +7,8 @@ import com.paymesh.payment.application.routing.CircuitBreakingProvider;
 import com.paymesh.payment.application.routing.CooldownGate;
 import com.paymesh.payment.application.routing.HealthFilteringSelector;
 import com.paymesh.payment.application.routing.StatsRecordingProvider;
+import com.paymesh.payment.application.rules.RuleApplyingSelector;
+import com.paymesh.payment.application.rules.RuleSource;
 import com.paymesh.payment.domain.provider.PaymentProvider;
 import com.paymesh.payment.domain.provider.ProviderSelector;
 import com.paymesh.payment.domain.routing.ProviderScorer;
@@ -35,14 +37,15 @@ class ProviderConfig {
             ProviderScorer scorer,
             CooldownGate gate,
             RandomGenerator random,
-            CircuitBreakerRegistry breakers) {
+            CircuitBreakerRegistry breakers,
+            RuleSource rules) {
         RestClient client = RestClients.create(psp.simulatorUrl(), psp.connectTimeout(), psp.readTimeout());
         List<PaymentProvider> providers = psp.providers().stream()
                 .<PaymentProvider>map(name -> new SimulatorPaymentProvider(name, client))
                 .toList();
 
         log.info("provider routing strategy: {}", routing.strategy());
-        return switch (routing.strategy()) {
+        ProviderSelector base = switch (routing.strategy()) {
             case FIXED -> new FixedOrderProviderSelector(providers);
             case ADAPTIVE -> {
                 // From the outside in: breaker, then recorder, then the real adapter. The recorder
@@ -52,9 +55,11 @@ class ProviderConfig {
                                 new StatsRecordingProvider(provider, stats, gate),
                                 breakers.circuitBreaker(provider.name())))
                         .toList();
-                ProviderSelector ranked = new AdaptiveProviderSelector(guarded, stats, scorer, random, gate);
-                yield new HealthFilteringSelector(ranked);
+                yield new AdaptiveProviderSelector(guarded, stats, scorer, random, gate);
             }
         };
+        // Rules adjust the order the strategy chose. Health filtering runs last, so a preferred
+        // provider whose circuit is open is still skipped. (Without breakers it is a no-op.)
+        return new HealthFilteringSelector(new RuleApplyingSelector(base, rules));
     }
 }

@@ -11,6 +11,7 @@ public record RoutingProperties(
         double latencyReferenceMillis,
         double minScore,
         Duration redisCooldown,
+        Duration rulesRefresh,
         Circuit circuit) {
 
     public enum Strategy {

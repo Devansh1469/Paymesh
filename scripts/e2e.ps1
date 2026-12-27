@@ -17,7 +17,8 @@ param(
     [string]$LedgerUrl = "http://localhost:8081",
     [string]$PspUrl = "http://localhost:8082",
     [switch]$IncludeLedgerOutage,
-    [switch]$IncludeRedisOutage
+    [switch]$IncludeRedisOutage,
+    [switch]$IncludeRules
 )
 
 $ErrorActionPreference = "Stop"
@@ -165,7 +166,7 @@ try {
         Assert-That $caughtUp "the queued posting reached the ledger after it recovered"
     }
 
-        if ($IncludeRedisOutage) {
+    if ($IncludeRedisOutage) {
         Write-Host "`n== 8. Redis is down: routing falls back and payments still succeed ==" -ForegroundColor Cyan
         docker compose -f $composeFile stop redis | Out-Null
         $p4 = New-Payment "e2e-$run-4" 5000
@@ -174,6 +175,20 @@ try {
         Start-Sleep -Seconds 8   # a little longer than the 5s cooldown, so routing probes Redis again
         $p5 = New-Payment "e2e-$run-5" 5000
         Assert-That ($p5.Status -eq 201 -and $p5.Json.status -eq "SUCCEEDED") "payment succeeded after Redis came back"
+    }
+
+    if ($IncludeRules) {
+        Write-Host "`n== 9. A routing rule steers a payment ==" -ForegroundColor Cyan
+        foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
+        $rule = Invoke-Api POST "$PaymentUrl/routing-rules" @{
+            name = "e2e $run prefer charlie under 500"; effect = "PREFER"; provider = "charlie"; priority = 10
+            merchantId = $merchant; method = "UPI"; maxAmountPaise = 49999 }
+        Assert-That ($rule.Status -eq 201) "rule created (HTTP 201)"
+        $p6 = New-Payment "e2e-$run-6" 10000
+        Assert-That ($p6.Json.status -eq "SUCCEEDED" -and $p6.Json.provider -eq "charlie") `
+            "a UPI payment under Rs 500 went to charlie"
+        $off = Invoke-Api POST "$PaymentUrl/routing-rules/$($rule.Json.id)/disable"
+        Assert-That ($off.Status -eq 200 -and $off.Json.enabled -eq $false) "rule disabled"
     }
 }
 finally {

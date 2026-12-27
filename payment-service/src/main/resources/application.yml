@@ -48,6 +48,9 @@ paymesh:
     # After a Redis failure, routing skips Redis for this long, so a dead Redis
     # does not add its timeout to every payment.
     redis-cooldown: 5s
+    # How often routing rules are re-read from the database (see ADR-0011). The instance that
+    # handles a rule change sees it immediately; others within this interval.
+    rules-refresh: 5s
     # Per-provider circuit breaker (see ADR-0010): opens once at least `minimum-calls` of the last
     # `window-size` calls are seen and `failure-rate-percent` of them failed, stays open for
     # `open-duration`, then lets `half-open-calls` probes through.
