@@ -6,6 +6,24 @@ spring:
     url: ${LEDGER_DB_URL:jdbc:postgresql://localhost:5433/ledger}
     username: ${LEDGER_DB_USER:paymesh} # env_variable:default
     password: ${LEDGER_DB_PASSWORD:paymesh}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9094}
+    consumer:
+      group-id: ledger-service
+      # A group that has never committed starts from the beginning, so no capture is skipped.
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      # Used only to publish dead letters.
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+    listener:
+      # The offset is committed after each record has been handled.
+      ack-mode: record
+      # One consumer per partition (the topic has three).
+      concurrency: 3
 server:
   port: 8081
 management: #Actuator
@@ -13,3 +31,5 @@ management: #Actuator
     web:
       exposure:
         include: health,info
+
+ 
