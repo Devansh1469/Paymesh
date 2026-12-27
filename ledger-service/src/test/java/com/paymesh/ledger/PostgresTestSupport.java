@@ -1,26 +1,32 @@
 package com.paymesh.ledger;
 
-//imports used when writing Spring Boot integration tests with Testcontainers and PostgreSQL
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.DynamicPropertyRegistry; //register application properties dynamically during tests
-import org.springframework.test.context.DynamicPropertySource; //used on a static method that registers dynamic properties
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
+/**
+ * Real PostgreSQL and a real Kafka broker for the whole test JVM. Kafka is here too, whatever the
+ * test, because every application context contains the capture listener.
+ */
 @SpringBootTest
 public abstract class PostgresTestSupport {
 
-    // One container for the whole test JVM; starting Postgres per class would dominate test time.
-    // Same major version as infra/docker-compose.yml. Ryuk removes it when the JVM exits. Ryuk manages cleanup of Docker resources created by Testcontainers.
+    // One container each for the whole test JVM; same major version as infra/docker-compose.yml.
     private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16");
+    private static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.9.1");
 
     static {
         POSTGRES.start();
+        KAFKA.start();
     }
 
     @DynamicPropertySource
-    static void datasource(DynamicPropertyRegistry registry) {
+    static void infrastructure(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
     }
 }
