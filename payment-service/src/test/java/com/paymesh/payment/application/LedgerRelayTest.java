@@ -2,6 +2,7 @@ package com.paymesh.payment.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.paymesh.common.events.PaymentCaptured;
 import com.paymesh.common.money.Money;
 import com.paymesh.payment.PostgresTestSupport;
 import com.paymesh.payment.ScriptedLedgerGateway;
@@ -11,13 +12,14 @@ import com.paymesh.payment.StubProviders;
 import com.paymesh.payment.SwitchableProviderSelector;
 import com.paymesh.payment.domain.Payment;
 import com.paymesh.payment.domain.PaymentMethod;
-import com.paymesh.payment.domain.ledger.CaptureEntry;
 import com.paymesh.payment.domain.ledger.LedgerOutcome;
 import com.paymesh.payment.domain.provider.ChargeOutcome;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,6 +50,11 @@ class LedgerRelayTest extends PostgresTestSupport {
     @BeforeEach
     void approveEverything() {
         selector.use(ScriptedProvider.returning("alpha", new ChargeOutcome.Approved("a-ref")));
+    }
+
+    @AfterEach
+    void theTransportIsBackUp() {
+        ledger.setOutage(false); // the gateway is shared by every test in this context
     }
 
     private Payment pay() {
@@ -87,24 +94,25 @@ class LedgerRelayTest extends PostgresTestSupport {
     }
 
     @Test
-    void deliversTheCaptureOnceAndMarksItDone() {
+    void deliversTheCaptureEventOnceAndMarksItDone() {
         Payment payment = pay();
 
         relay.runOnce();
         relay.runOnce();
 
-        assertThat(ledger.receivedFor(payment.id())).singleElement().satisfies(entry -> {
-            assertThat(entry.provider()).isEqualTo("alpha");
-            assertThat(entry.merchantId()).isEqualTo(merchant);
-            assertThat(entry.gross()).isEqualTo(Money.ofPaise(49_900));
-            assertThat(entry.fee()).isEqualTo(Money.ofPaise(998));
-            assertThat(entry.reference()).isEqualTo("payment:" + payment.id() + ":capture");
+        assertThat(ledger.receivedFor(payment.id())).singleElement().satisfies(event -> {
+            assertThat(event.eventId()).isEqualTo(PaymentCaptured.eventIdFor(payment.id()));
+            assertThat(event.merchantId()).isEqualTo(merchant);
+            assertThat(event.provider()).isEqualTo("alpha");
+            assertThat(event.grossPaise()).isEqualTo(49_900);
+            assertThat(event.feePaise()).isEqualTo(998);
+            assertThat(event.occurredAt()).isEqualTo(payment.updatedAt());
         });
         assertThat(outboxRow(payment.id())).containsEntry("status", "DONE");
     }
 
     @Test
-    void retriesWithBackoffWhileTheLedgerIsUnavailable() {
+    void retriesWithBackoffWhileTheTransportIsUnavailable() {
         Payment payment = pay();
         ledger.script(payment.id(), new LedgerOutcome.Unavailable("HTTP 503"));
         Instant t0 = Instant.now();
@@ -124,20 +132,22 @@ class LedgerRelayTest extends PostgresTestSupport {
     }
 
     @Test
-    void aRejectedEntryIsDeadLetteredAndNeverRetried() {
+    void aRejectedCaptureIsDeadLetteredAndNeverRetried() {
         Payment payment = pay();
-        ledger.script(payment.id(), new LedgerOutcome.Rejected("HTTP 409"));
+        ledger.script(payment.id(), new LedgerOutcome.Rejected("RecordTooLargeException"));
         Instant t0 = Instant.now();
 
         relay.runOnce(t0);
         relay.runOnce(t0.plus(Duration.ofDays(1)));
 
-        assertThat(outboxRow(payment.id())).containsEntry("status", "DEAD").containsEntry("last_error", "HTTP 409");
+        assertThat(outboxRow(payment.id()))
+                .containsEntry("status", "DEAD")
+                .containsEntry("last_error", "RecordTooLargeException");
         assertThat(ledger.receivedFor(payment.id())).hasSize(1);
     }
 
     @Test
-    void theEntryIsIdenticalOnEveryRetry() {
+    void theEventIsIdenticalOnEveryRetry() {
         Payment payment = pay();
         ledger.script(payment.id(), new LedgerOutcome.Unavailable("timeout"));
         Instant t0 = Instant.now();
@@ -145,9 +155,48 @@ class LedgerRelayTest extends PostgresTestSupport {
         relay.runOnce(t0);
         relay.runOnce(t0.plus(Duration.ofHours(1)));
 
-        // Same reference and amounts each time: the ledger can safely treat the second as a replay.
-        assertThat(ledger.receivedFor(payment.id())).extracting(CaptureEntry::reference).containsOnly(
-                "payment:" + payment.id() + ":capture");
-        assertThat(ledger.receivedFor(payment.id()).get(0)).isEqualTo(ledger.receivedFor(payment.id()).get(1));
+        // Same bytes each time: the ledger can safely treat the second as a redelivery.
+        List<PaymentCaptured> sent = ledger.receivedFor(payment.id());
+        assertThat(sent).hasSize(2);
+        assertThat(sent.get(0)).isEqualTo(sent.get(1));
+    }
+
+    @Test
+    void aBatchStopsCallingTheTransportOnceItReportsAnOutage() {
+        List<Payment> mine = List.of(pay(), pay(), pay());
+        ledger.setOutage(true);
+        int callsBefore = ledger.totalReceived();
+        Instant t0 = Instant.now();
+
+        relay.runOnce(t0);
+
+        // One probe found out about the outage; the rest of the batch was not attempted.
+        assertThat(ledger.totalReceived() - callsBefore).isEqualTo(1);
+        for (Payment payment : mine) {
+            assertThat(outboxRow(payment.id())).containsEntry("status", "PENDING");
+        }
+
+        ledger.setOutage(false);
+        relay.runOnce(t0.plus(Duration.ofHours(1)));
+
+        for (Payment payment : mine) {
+            assertThat(outboxRow(payment.id())).containsEntry("status", "DONE");
+            assertThat(ledger.receivedFor(payment.id())).isNotEmpty();
+        }
+    }
+
+    @Test
+    void storedAmountsThatDoNotMakeAValidEventAreDeadLetteredAtOnce() {
+        Payment payment = pay();
+        // A corrupted row: the fee exceeds the payment. No retry can make that a valid capture.
+        jdbc.sql("UPDATE ledger_outbox SET fee_paise = 999999999 WHERE payment_id = :id")
+                .param("id", payment.id())
+                .update();
+
+        relay.runOnce(Instant.now());
+
+        assertThat(outboxRow(payment.id())).containsEntry("status", "DEAD");
+        assertThat((String) outboxRow(payment.id()).get("last_error")).contains("invalid capture");
+        assertThat(ledger.receivedFor(payment.id())).isEmpty();
     }
 }

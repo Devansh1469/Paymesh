@@ -18,7 +18,8 @@ param(
     [string]$PspUrl = "http://localhost:8082",
     [switch]$IncludeLedgerOutage,
     [switch]$IncludeRedisOutage,
-    [switch]$IncludeRules
+    [switch]$IncludeRules,
+    [switch]$IncludeKafka
 )
 
 $ErrorActionPreference = "Stop"
@@ -154,7 +155,7 @@ try {
     Assert-That ($clearingTotal -eq ($merchantNow + $feeDelta)) "money is conserved: PSP clearing = merchant + fee"
 
     if ($IncludeLedgerOutage) {
-        Write-Host "`n== 7. The ledger is down: payments still succeed and are queued ==" -ForegroundColor Cyan
+        Write-Host "`n== 7. The ledger is down: payments still succeed and are booked afterwards ==" -ForegroundColor Cyan
         docker compose -f $composeFile --profile app stop ledger-service | Out-Null
         $p3 = New-Payment "e2e-$run-3" 10000
         Assert-That ($p3.Json.status -eq "SUCCEEDED") "payment succeeded while the ledger was down"
@@ -189,6 +190,32 @@ try {
             "a UPI payment under Rs 500 went to charlie"
         $off = Invoke-Api POST "$PaymentUrl/routing-rules/$($rule.Json.id)/disable"
         Assert-That ($off.Status -eq 200 -and $off.Json.enabled -eq $false) "rule disabled"
+    }
+
+        if ($IncludeKafka) {
+        Write-Host "`n== 10. Kafka is down: the payment succeeds and its capture waits in the outbox ==" -ForegroundColor Cyan
+        foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
+        $before = Get-Balance $merchant "MERCHANT"
+        docker compose -f $composeFile stop kafka | Out-Null
+        $p7 = New-Payment "e2e-$run-7" 20000   # fee 400, so the merchant is owed 19600
+        Assert-That ($p7.Status -eq 201 -and $p7.Json.status -eq "SUCCEEDED") "payment succeeded while Kafka was down"
+        $queued = (docker exec paymesh-postgres psql -U paymesh -d payments -tAc `
+            "SELECT status FROM ledger_outbox WHERE payment_id = '$($p7.Json.id)'") | Out-String
+        Assert-That ($queued.Trim() -eq "PENDING") "the capture is waiting in the outbox"
+        docker compose -f $composeFile start kafka | Out-Null
+        $arrived = Wait-Until { (Get-Balance $merchant "MERCHANT") -eq ($before + 19600) } 240
+        Assert-That $arrived "the capture reached the ledger after Kafka came back"
+        $settled = Get-Balance $merchant "MERCHANT"
+
+        Write-Host "`n== 11. A redelivered event changes nothing (exactly once) ==" -ForegroundColor Cyan
+        $duplicate = @{
+            eventId = [guid]::NewGuid().ToString(); paymentId = $p7.Json.id; merchantId = $merchant
+            provider = $p7.Json.provider; grossPaise = 20000; feePaise = 400
+            occurredAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ") } | ConvertTo-Json -Compress
+        $duplicate | docker exec -i paymesh-kafka /opt/kafka/bin/kafka-console-producer.sh `
+            --bootstrap-server localhost:9092 --topic payments.captured.v1
+        Start-Sleep -Seconds 8
+        Assert-That ((Get-Balance $merchant "MERCHANT") -eq $settled) "the duplicate was absorbed: the balance did not change"
     }
 }
 finally {

@@ -20,22 +20,32 @@ append-only double-entry ledger whose rules are enforced by the database itself.
 - **Append-only ledger.** Balanced entries only (checked in the domain and again by a deferred
   constraint trigger at commit). Updates, deletes and truncates are rejected by the database.
   Balances are derived from postings, and can be read as of a past instant.
-- **No lost bookkeeping.** A succeeded payment and its ledger posting are queued in one local
-  transaction (transactional outbox) and delivered with retries and backoff. A ledger outage
-  delays the books and never fails a payment.
+- **No lost bookkeeping.**A succeeded payment and its capture are queued in one local
+  transaction (transactional outbox) and published to Kafka as a business event. The ledger
+  owns the accounting rules, books the event idempotently, retries transient failures, and
+  dead-letters poison messages. Payments keep succeeding while the ledger, Kafka or both are down.
 - **Tested against real infrastructure.** Integration tests run on PostgreSQL in Testcontainers,
   including 16-thread races on both idempotency paths, and an end-to-end script proves the
   whole flow on the running stack.
+- **Adaptive routing.** Providers are ranked on rolling success rate and latency kept in Redis,
+  with weighted-random ordering so a recovering provider gets noticed. Routing fails open when Redis is down.
+- **Circuit breakers.** Each provider has a breaker that opens when most of its recent calls fail,
+  stops receiving traffic, and is probed back in after a pause.
+- **Routing rules.** Operators steer payments by merchant, method and amount (prefer or exclude a
+  provider) through an API, without a deploy.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     M([Merchant]) -- "POST /payments<br/>Idempotency-Key" --> P[payment-service]
-    P -- charge, with failover --> S["psp-simulator<br/>alpha / bravo / charlie"]
-    P --- PDB[("payments DB<br/>payments, attempts,<br/>idempotency keys, outbox")]
-    P -. "outbox relay (retries)" .-> L[ledger-service]
-    L --- LDB[("ledger DB<br/>accounts, entries,<br/>postings")]
+    P -- "charge, ranked on live stats,<br/>circuit breaker per provider" --> S["psp-simulator<br/>alpha / bravo / charlie"]
+    P --- R[("Redis<br/>rolling provider stats")]
+    P --- PDB[("payments DB<br/>payments, attempts, idempotency keys,<br/>routing rules, outbox")]
+    P -. "outbox relay publishes<br/>PaymentCaptured" .-> K{{"Kafka<br/>payments.captured.v1"}}
+    K --> L[ledger-service]
+    K -. "poison / long outage" .-> D{{"dead-letter topic"}}
+    L --- LDB[("ledger DB<br/>accounts, entries, postings")]
 ```
 
 Each service owns its database and they only talk over HTTP. Both services use ports and
@@ -101,12 +111,13 @@ See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
 ## Roadmap
 
 - [x] **Phase 1, MVP:** ledger, idempotent payments, simulated PSPs with failover, outbox to the ledger
-- [ ] **Phase 2, core:** adaptive routing on live success rates (Redis), circuit breakers, rule engine, Kafka transport for the outbox, continuous invariant verifier, time-travel queries
+- [x] **Phase 2, core (in progress):** adaptive routing, circuit breakers, rule engine, Kafka transport for the outbox
+- [ ] **Phase 2, remaining:** continuous invariant verifier, Prometheus and Grafana dashboards, routing benchmark (fixed vs adaptive)
 - [ ] **Phase 3, polish:** webhooks, reconciliation, refunds, Grafana dashboards, a real PSP sandbox adapter, chaos and load tests with published numbers
 
 ## Tech stack
-Java 21, Spring Boot 4, PostgreSQL 16, Flyway, Testcontainers, Docker.
-Planned: Redis, Kafka, Resilience4j, Prometheus/Grafana, k6.
+Java 21, Spring Boot 4, PostgreSQL 16, Redis, Kafka, Resilience4j, Flyway, Testcontainers, Docker.
+Planned: Prometheus/Grafana, k6.
 
 ## Disclaimer
 Paymesh is an engineering project. It uses simulated providers and virtual money. It does not
