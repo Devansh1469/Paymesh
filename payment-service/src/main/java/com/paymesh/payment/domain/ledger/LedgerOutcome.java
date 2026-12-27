@@ -1,12 +1,15 @@
 package com.paymesh.payment.domain.ledger;
 
-/** What the ledger answered. Mirrors ChargeOutcome: only an outage is worth retrying. */
+/** What the transport answered. Mirrors ChargeOutcome: only an outage is worth retrying. */
 public sealed interface LedgerOutcome {
 
-    /** Posted, or already posted: the ledger deduplicates by reference, so both are success. */
-    record Recorded() implements LedgerOutcome {}
+    /**
+     * The capture was handed over and acknowledged: the broker has it (Kafka), or the ledger has
+     * booked it (HTTP). Handing over the same capture twice is harmless, so both count.
+     */
+    record Delivered() implements LedgerOutcome {}
 
-    /** The ledger refused the entry for good. Retrying cannot help, so a human has to look. */
+    /** The capture can never be delivered as it is (too large, or not serialisable). Retrying cannot help. */
     record Rejected(String reason) implements LedgerOutcome {}
 
     /** No usable answer (outage, timeout, overload). Safe to retry. */

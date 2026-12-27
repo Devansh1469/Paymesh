@@ -1,8 +1,8 @@
 package com.paymesh.payment.application;
 
+import com.paymesh.common.events.PaymentCaptured;
 import com.paymesh.payment.domain.Payment;
 import com.paymesh.payment.domain.PaymentRepository;
-import com.paymesh.payment.domain.ledger.CaptureEntry;
 import com.paymesh.payment.domain.ledger.LedgerGateway;
 import com.paymesh.payment.domain.ledger.LedgerOutboxRepository;
 import com.paymesh.payment.domain.ledger.LedgerOutcome;
@@ -16,9 +16,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Delivers queued captures to the ledger. At-least-once: a crash after the ledger accepted an
- * entry but before the row was marked done just means a redelivery, which the ledger absorbs
- * through the entry's reference. No database transaction is held while the ledger is called.
+ * Delivers queued captures to the ledger. At-least-once: a crash after the transport accepted an
+ * event but before the row was marked done just means a redelivery, which the ledger absorbs
+ * through the payment's entry reference. No database transaction is held during delivery.
  */
 @Component
 public class LedgerRelay {
@@ -51,41 +51,72 @@ public class LedgerRelay {
     /** Time is a parameter so tests can move past a backoff without sleeping. */
     public int runOnce(Instant now) {
         List<OutboxItem> batch = outbox.claimDue(now, settings.lease(), settings.batchSize());
+        boolean transportDown = false;
         for (OutboxItem item : batch) {
-            deliver(item, now);
+            if (transportDown) {
+                // Once the transport has failed, trying every remaining row would only repeat the
+                // timeout fifty times, and outlast the lease the batch was claimed under. One probe
+                // is enough to know; the rest simply wait their turn again.
+                outbox.reschedule(item.id(), now.plus(backoff(item.attempts())), "skipped: ledger transport unavailable");
+                continue;
+            }
+            transportDown = deliver(item, now) instanceof LedgerOutcome.Unavailable;
         }
         return batch.size();
     }
 
-    private void deliver(OutboxItem item, Instant now) {
-        LedgerOutcome outcome;
-        try {
-            outcome = ledger.recordCapture(entryFor(item));
-        } catch (RuntimeException e) {
-            // One bad item must not strand the rest of the batch; it is retried like an outage.
-            log.error("unexpected failure delivering ledger entry for payment {}", item.paymentId(), e);
-            outcome = new LedgerOutcome.Unavailable("unexpected error: " + e.getClass().getSimpleName());
-        }
+    private LedgerOutcome deliver(OutboxItem item, Instant now) {
+        LedgerOutcome outcome = attempt(item);
 
         switch (outcome) {
-            case LedgerOutcome.Recorded recorded -> outbox.markDone(item.id(), now);
+            case LedgerOutcome.Delivered delivered -> outbox.markDone(item.id(), now);
             case LedgerOutcome.Rejected rejected -> {
-                log.error("ledger rejected the entry for payment {}: {}", item.paymentId(), rejected.reason());
+                log.error("capture for payment {} can never be delivered: {}", item.paymentId(), rejected.reason());
                 outbox.markDead(item.id(), rejected.reason());
             }
             case LedgerOutcome.Unavailable unavailable -> {
-                log.warn("ledger unavailable for payment {} (attempt {}): {}",
+                log.warn("ledger transport unavailable for payment {} (attempt {}): {}",
                         item.paymentId(), item.attempts(), unavailable.reason());
                 outbox.reschedule(item.id(), now.plus(backoff(item.attempts())), unavailable.reason());
             }
         }
+        return outcome;
     }
 
-    private CaptureEntry entryFor(OutboxItem item) {
+    private LedgerOutcome attempt(OutboxItem item) {
+        PaymentCaptured event;
+        try {
+            event = eventFor(item);
+        } catch (IllegalArgumentException e) {
+            // The stored amounts do not make a valid event, and no retry can change that.
+            return new LedgerOutcome.Rejected("invalid capture: " + e.getMessage());
+        } catch (RuntimeException e) {
+            return unexpected(item, e);
+        }
+        try {
+            return ledger.recordCapture(event);
+        } catch (RuntimeException e) {
+            // One bad item must not strand the rest of the batch; it is retried like an outage.
+            return unexpected(item, e);
+        }
+    }
+
+    private LedgerOutcome unexpected(OutboxItem item, RuntimeException e) {
+        log.error("unexpected failure delivering capture for payment {}", item.paymentId(), e);
+        return new LedgerOutcome.Unavailable("unexpected error: " + e.getClass().getSimpleName());
+    }
+
+    /** The same payment always yields the same event, so every retry sends identical bytes. */
+    private PaymentCaptured eventFor(OutboxItem item) {
         Payment payment = payments.findById(item.paymentId())
                 .orElseThrow(() -> new IllegalStateException("outbox row without a payment: " + item.paymentId()));
-        return new CaptureEntry(
-                payment.id(), payment.provider(), payment.merchantId(), payment.amount(), item.fee());
+        return PaymentCaptured.of(
+                payment.id(),
+                payment.merchantId(),
+                payment.provider(),
+                payment.amount().paise(),
+                item.fee().paise(),
+                payment.updatedAt());
     }
 
     private Duration backoff(int attempts) {

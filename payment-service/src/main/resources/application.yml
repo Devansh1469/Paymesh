@@ -14,11 +14,25 @@ spring:
       # instead of holding up a payment.
       timeout: 200ms
       connect-timeout: 200ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9094}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # A write counts as delivered only once the broker has fully acknowledged it.
+      acks: all
+      properties:
+        enable.idempotence: true
+        # Every wait is bounded, so a broker outage costs seconds and not Kafka's default minute (ADR-0014).
+        max.block.ms: 3000
+        request.timeout.ms: 4000
+        delivery.timeout.ms: 8000
   threads:
     virtual:
       # PSP calls block. Virtual threads make that cheap, and since no DB connection is held
       # during a call, the connection pool is not the limit on concurrent payments.
       enabled: true
+      
 server:
   port: 8080
 management:
@@ -64,9 +78,14 @@ paymesh:
     # Platform fee in basis points (200 = 2.00%), rounded half up to the nearest paise.
     basis-points: 200
   ledger:
+    # kafka: capture events are published to Kafka and booked by the ledger's consumer.
+    # http: the same event is posted to the ledger's /captures endpoint (fallback).
+    transport: kafka
     url: ${LEDGER_URL:http://localhost:8081}
     connect-timeout: 500ms
     read-timeout: 2s
+    # Longer than the producer's delivery timeout, so the producer gives a definite answer first.
+    kafka-send-timeout: 10s
     relay:
       enabled: true
       # Millis, because @Scheduled's string attributes take plain numbers on every Spring version.

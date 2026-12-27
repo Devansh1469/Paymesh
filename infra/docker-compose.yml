@@ -128,6 +128,10 @@ services:
       # Start order only. At runtime the routing code treats Redis as optional.
       redis:
         condition: service_healthy
+      # Start order only (the topic exists before the first publish). At runtime a broker outage
+      # just leaves captures queued in the outbox.
+      kafka:
+        condition: service_healthy
     environment:
       JAVA_OPTS: -Xmx256m
       PAYMENT_DB_URL: jdbc:postgresql://postgres:5432/payments
@@ -136,7 +140,9 @@ services:
       PSP_SIMULATOR_URL: http://psp-simulator:8082
       LEDGER_URL: http://ledger-service:8081
       REDIS_HOST: redis
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       PAYMESH_ROUTING_STRATEGY: ${ROUTING_STRATEGY:-adaptive}
+      PAYMESH_LEDGER_TRANSPORT: ${LEDGER_TRANSPORT:-kafka}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
