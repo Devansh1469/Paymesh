@@ -4,6 +4,8 @@ import com.paymesh.payment.domain.provider.ChargeOutcome;
 import com.paymesh.payment.domain.provider.ChargeRequest;
 import com.paymesh.payment.domain.provider.PaymentProvider;
 import com.paymesh.payment.domain.routing.ProviderStatsStore;
+import com.paymesh.payment.domain.provider.RefundOutcome;
+import com.paymesh.payment.domain.provider.RefundRequest;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +37,12 @@ public final class StatsRecordingProvider implements PaymentProvider {
     @Override
     public boolean isAvailable() {
         return delegate.isAvailable();
+    }
+
+        /** A refund is not a routing decision, so it is not part of the charge statistics. */
+    @Override
+    public RefundOutcome refund(RefundRequest request) {
+        return delegate.refund(request);
     }
 
     @Override
