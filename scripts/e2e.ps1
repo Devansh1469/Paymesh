@@ -16,10 +16,12 @@ param(
     [string]$PaymentUrl = "http://localhost:8080",
     [string]$LedgerUrl = "http://localhost:8081",
     [string]$PspUrl = "http://localhost:8082",
+    [string]$VerifierUrl = "http://localhost:8083",
     [switch]$IncludeLedgerOutage,
     [switch]$IncludeRedisOutage,
     [switch]$IncludeRules,
-    [switch]$IncludeKafka
+    [switch]$IncludeKafka,
+    [switch]$IncludeVerifier
 )
 
 $ErrorActionPreference = "Stop"
@@ -192,7 +194,7 @@ try {
         Assert-That ($off.Status -eq 200 -and $off.Json.enabled -eq $false) "rule disabled"
     }
 
-        if ($IncludeKafka) {
+    if ($IncludeKafka) {
         Write-Host "`n== 10. Kafka is down: the payment succeeds and its capture waits in the outbox ==" -ForegroundColor Cyan
         foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
         $before = Get-Balance $merchant "MERCHANT"
@@ -216,6 +218,15 @@ try {
             --bootstrap-server localhost:9092 --topic payments.captured.v1
         Start-Sleep -Seconds 8
         Assert-That ((Get-Balance $merchant "MERCHANT") -eq $settled) "the duplicate was absorbed: the balance did not change"
+    }
+
+    if ($IncludeVerifier) {
+        Write-Host "`n== 12. After every failure scenario above, the verifier says the books are intact ==" -ForegroundColor Cyan
+        $report = Invoke-Api POST "$VerifierUrl/verification/run"
+        Assert-That ($report.Json.status -eq "PASS") "the ledger passes all six invariant checks"
+        foreach ($check in @($report.Json.checks | Where-Object { $_.status -ne "PASS" })) {
+            Write-Host "  $($check.check): $($check.status) - $($check.detail)" -ForegroundColor Red
+        }
     }
 }
 finally {
