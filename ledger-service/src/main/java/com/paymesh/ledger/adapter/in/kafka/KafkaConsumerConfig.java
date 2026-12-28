@@ -25,16 +25,17 @@ class KafkaConsumerConfig {
      *   <li>Poison (the message can never succeed): straight to the dead-letter topic, so it
      *       cannot block the partition.</li>
      *   <li>Everything else (typically the database being unavailable): retried with growing
-     *       pauses for up to five minutes, so a valid capture survives a short outage. If it is
+     *       pauses for up to five minutes, so a valid event survives a short outage. If it is
      *       still failing after that, it is dead-lettered rather than lost.</li>
      * </ul>
-     * Every dead letter is counted by the exception that caused it, so an alert can fire on it.
+     * One handler serves every listener. A dead letter goes to the source topic plus ".dlt", so a
+     * new topic needs no change here. Every dead letter is counted by the exception that caused it.
      */
     @Bean
     DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<Object, Object> template, MeterRegistry meters) {
-        // Partition -1 lets the producer choose, so the dead-letter topic need not match the source's partition count.
+        // Partition -1 lets the producer choose, so a dead-letter topic need not match the source's partition count.
         DeadLetterPublishingRecoverer toDeadLetters = new DeadLetterPublishingRecoverer(
-                template, (record, exception) -> new TopicPartition(Topics.PAYMENT_CAPTURED_DLT, -1));
+                template, (record, exception) -> new TopicPartition(record.topic() + ".dlt", -1));
 
         ConsumerRecordRecoverer countedRecoverer = (record, exception) -> {
             // The listener's own exception is wrapped by the container; the cause is what went wrong.
@@ -51,12 +52,12 @@ class KafkaConsumerConfig {
         handler.addNotRetryableExceptions(
                 MalformedEventException.class, // not a valid event
                 LedgerValidationException.class, // the ledger's own rules reject it
-                ConflictException.class); // the payment was already booked with different amounts
+                ConflictException.class); // already booked with different amounts
         return handler;
     }
 
     // Single-node broker, so replication factor 1. Each service declares the topics it depends on;
-    // identical declarations are idempotent, and the consumer's topic exists before it subscribes.
+    // identical declarations are idempotent, and the consumer's topics exist before it subscribes.
     @Bean
     NewTopic paymentCapturedTopic() {
         return TopicBuilder.name(Topics.PAYMENT_CAPTURED).partitions(3).replicas(1).build();
@@ -65,5 +66,15 @@ class KafkaConsumerConfig {
     @Bean
     NewTopic paymentCapturedDeadLetterTopic() {
         return TopicBuilder.name(Topics.PAYMENT_CAPTURED_DLT).partitions(1).replicas(1).build();
+    }
+
+    @Bean
+    NewTopic paymentRefundedTopic() {
+        return TopicBuilder.name(Topics.PAYMENT_REFUNDED).partitions(3).replicas(1).build();
+    }
+
+    @Bean
+    NewTopic paymentRefundedDeadLetterTopic() {
+        return TopicBuilder.name(Topics.PAYMENT_REFUNDED_DLT).partitions(1).replicas(1).build();
     }
 }
