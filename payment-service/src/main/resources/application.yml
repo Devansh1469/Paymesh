@@ -39,11 +39,17 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   health:
     redis:
       # Redis is optional for routing, so its outage must not turn this service's health red.
       enabled: false
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
 paymesh:
   psp:
     simulator-url: ${PSP_SIMULATOR_URL:http://localhost:8082}

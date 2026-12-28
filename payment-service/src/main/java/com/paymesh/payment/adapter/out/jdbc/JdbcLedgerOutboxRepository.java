@@ -3,8 +3,10 @@ package com.paymesh.payment.adapter.out.jdbc;
 import com.paymesh.common.money.Money;
 import com.paymesh.payment.domain.ledger.LedgerOutboxRepository;
 import com.paymesh.payment.domain.ledger.OutboxItem;
+import com.paymesh.payment.domain.ledger.OutboxStats;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -95,6 +97,20 @@ class JdbcLedgerOutboxRepository implements LedgerOutboxRepository {
                 .param("error", truncate(error))
                 .param("id", id)
                 .update();
+    }
+
+    @Override
+    public OutboxStats stats() {
+        return jdbc.sql("""
+                        SELECT (SELECT count(*) FROM ledger_outbox WHERE status = 'PENDING') AS pending,
+                               (SELECT count(*) FROM ledger_outbox WHERE status = 'DEAD') AS dead,
+                               (SELECT min(created_at) FROM ledger_outbox WHERE status = 'PENDING') AS oldest
+                        """)
+                .query((rs, rowNum) -> {
+                    OffsetDateTime oldest = rs.getObject("oldest", OffsetDateTime.class);
+                    return new OutboxStats(rs.getLong("pending"), rs.getLong("dead"), oldest == null ? null : oldest.toInstant());
+                })
+                .single();
     }
 
     private static String truncate(String text) {

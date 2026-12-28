@@ -5,6 +5,8 @@ import com.paymesh.payment.domain.routing.ProviderScorer;
 import com.paymesh.payment.domain.routing.ScoringPolicy;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import java.time.Clock;
 import java.util.Random;
 import java.util.random.RandomGenerator;
@@ -54,5 +56,13 @@ class RoutingConfig {
                 .automaticTransitionFromOpenToHalfOpenEnabled(true)
                 .build();
         return CircuitBreakerRegistry.of(config);
+    }
+
+    /** Shows when routing has quietly fallen back to the configured order because Redis is unreachable. */
+    @Bean
+    MeterBinder routingStatsMetrics(CooldownGate gate) {
+        return registry -> Gauge.builder("paymesh.routing.stats.degraded", gate, g -> g.isCoolingDown() ? 1 : 0)
+                .description("1 while routing statistics (Redis) are being skipped and the configured order is used")
+                .register(registry);
     }
 }

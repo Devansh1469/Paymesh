@@ -49,4 +49,10 @@ public final class CooldownGate {
     public void recordFailure() {
         retryAt.set(clock.instant().plus(cooldown));
     }
+
+    /** True while the dependency is being skipped. Unlike {@link #allowed()}, reading it changes nothing. */
+    public boolean isCoolingDown() {
+        Instant current = retryAt.get();
+        return !current.equals(HEALTHY) && clock.instant().isBefore(current);
+    }
 }
