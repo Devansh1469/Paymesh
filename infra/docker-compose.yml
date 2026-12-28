@@ -152,5 +152,39 @@ services:
       retries: 20
       start_period: 30s
 
+  verifier-worker:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: verifier-worker
+    image: paymesh/verifier-worker:dev
+    container_name: paymesh-verifier-worker
+    # Start order only. The verifier reads the ledger database and does not call the ledger service.
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ledger-service:
+        condition: service_healthy
+    environment:
+      JAVA_OPTS: -Xmx192m
+      LEDGER_DB_URL: jdbc:postgresql://postgres:5432/ledger
+      LEDGER_DB_USER: ${POSTGRES_USER:-paymesh}
+      LEDGER_DB_PASSWORD: ${POSTGRES_PASSWORD:-paymesh}
+      VERIFIER_CHECKPOINT_FILE: /data/checkpoint.properties
+      # Short in this demo stack so history checks start within seconds. The application default is 5 minutes.
+      VERIFIER_SETTLE_MARGIN: 15s
+    volumes:
+      - verifier-data:/data
+    ports:
+      - "127.0.0.1:8083:8083"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8083/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
 volumes:
   pgdata:
+  verifier-data:

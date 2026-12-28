@@ -23,6 +23,7 @@
         <module>payment-service</module>
         <module>ledger-service</module>
         <module>psp-simulator</module>
+        <module>verifier-worker</module>
     </modules>
 
     <properties>

@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: verifier-worker
+  datasource:
+    # Reads the ledger database directly and read-only: an independent check must not depend on the
+    # code it checks (ADR-0015). Production should also use a role that only has SELECT.
+    url: ${LEDGER_DB_URL:jdbc:postgresql://localhost:5433/ledger}
+    username: ${LEDGER_DB_USER:paymesh}
+    password: ${LEDGER_DB_PASSWORD:paymesh}
+    hikari:
+      read-only: true
+      # The PostgreSQL driver only enforces read-only inside explicit transactions, so the whole
+      # session is made read-only as well.
+      connection-init-sql: SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY
+      maximum-pool-size: 2
+server:
+  port: 8083
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+paymesh:
+  verifier:
+    enabled: true
+    interval-millis: 10000
+    # Entries newer than this are not part of the history checkpoint yet, so a transaction that
+    # commits late cannot look like tampering.
+    settle-margin: ${VERIFIER_SETTLE_MARGIN:5m}
+    # Tamper evidence must not live in the database it protects. After restoring the ledger
+    # from a backup, delete this file deliberately.
+    checkpoint-file: ${VERIFIER_CHECKPOINT_FILE:./data/checkpoint.properties}
+    sample-size: 5
