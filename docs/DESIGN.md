@@ -60,8 +60,23 @@ See `docs/adr/`.
 | Poison event (unparseable, invalid, conflicting) | Dead-letter topic immediately; the partition keeps moving |
 | Ledger database is down | Consumer retries with backoff for up to 5 minutes, then dead-letters the event |
 
+## 9. Observability
+Metrics are scraped by Prometheus and shown on a provisioned Grafana dashboard. The signals that
+matter most, and the alert each one drives:
 
-## 9. Open questions
+| Signal | Alert |
+|---|---|
+| `paymesh_verifier_status` is 0 (a violation) | LedgerInvariantViolated, critical |
+| the verifier status is unknown, or it stopped running | LedgerVerifierBlind, critical |
+| oldest queued capture older than 5 minutes | CaptureOutboxStuck |
+| dead-lettered captures (outbox rows or topic) | DeadLetters |
+| a provider's circuit open for over a minute | ProviderCircuitOpen |
+| routing statistics skipped (Redis down) for over 2 minutes | RoutingStatisticsDegraded |
+
+A gauge that cannot read its source reports NaN, never zero. Distributed tracing is not implemented.
+
+
+## 10. Open questions
 - Sharding strategy for the ledger at scale
 
 ### Known gaps

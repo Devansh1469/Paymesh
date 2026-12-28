@@ -6,3 +6,5 @@ target/
 .env
 *.log
 data/.
+loadtest/results/*
+!loadtest/results/.gitkeep
