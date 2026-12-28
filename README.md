@@ -2,62 +2,71 @@
 
 ![CI](https://github.com/Devansh1469/Paymesh/actions/workflows/ci.yml/badge.svg)
 
-A payment orchestrator with a self-verifying ledger.
+A payment orchestrator with a **self-verifying ledger**.
 
-Paymesh sits in front of several payment providers (PSPs), fails over when one is
-unavailable, never charges twice for the same request, and records every rupee in an
-append-only double-entry ledger whose rules are enforced by the database itself.
+Paymesh sits in front of several payment providers (PSPs). It routes each payment on live health
+data, fails over when a provider is unavailable, never charges twice for the same request, and
+books every rupee in an append-only double-entry ledger that an independent process audits
+continuously, including for tampering that keeps the books balanced.
 
-> **Status:** Phase 1 (MVP) complete. Adaptive routing, circuit breakers and continuous
-> verification are next (see the roadmap).
+> **Status:** Phase 2 complete. The providers are simulated and the money is virtual: this is an
+> engineering project, not a payment processor.
 
-## What works today
+## What it does
+
 - **Idempotent payments.** `POST /payments` needs an `Idempotency-Key`. A retry returns the original
   payment, a concurrent duplicate is resolved by the database, and reusing a key for a different
   request is rejected.
-- **PSP failover.** Providers are tried in order. Only a technical failure moves to the next one;
-  an issuer decline is final, because retrying it elsewhere could double-charge.
-- **Append-only ledger.** Balanced entries only (checked in the domain and again by a deferred
-  constraint trigger at commit). Updates, deletes and truncates are rejected by the database.
-  Balances are derived from postings, and can be read as of a past instant.
-- **No lost bookkeeping.**A succeeded payment and its capture are queued in one local
-  transaction (transactional outbox) and published to Kafka as a business event. The ledger
-  owns the accounting rules, books the event idempotently, retries transient failures, and
-  dead-letters poison messages. Payments keep succeeding while the ledger, Kafka or both are down.
-- **Tested against real infrastructure.** Integration tests run on PostgreSQL in Testcontainers,
-  including 16-thread races on both idempotency paths, and an end-to-end script proves the
-  whole flow on the running stack.
-- **Adaptive routing.** Providers are ranked on rolling success rate and latency kept in Redis,
-  with weighted-random ordering so a recovering provider gets noticed. Routing fails open when Redis is down.
-- **Circuit breakers.** Each provider has a breaker that opens when most of its recent calls fail,
-  stops receiving traffic, and is probed back in after a pause.
+- **Adaptive routing.** Providers are ranked on rolling success rate and latency kept in Redis, with
+  weighted-random ordering so a recovering provider gets noticed. It falls back to the configured
+  order if Redis is down.
+- **Circuit breakers.** Each provider has a breaker. When most of its recent calls fail it stops
+  receiving traffic, and it is probed back in after a pause.
 - **Routing rules.** Operators steer payments by merchant, method and amount (prefer or exclude a
   provider) through an API, without a deploy.
+- **Failover that cannot double-charge.** Only a technical failure moves to the next provider. A
+  decline is final.
+- **An append-only ledger.** Entries must balance (checked in the domain and again by a deferred
+  constraint trigger). Updates, deletes and truncates are rejected by the database. Balances are
+  derived from postings and can be read as of a past instant.
+- **No lost bookkeeping.** A succeeded payment and its capture are queued in one transaction (the
+  transactional outbox), published to Kafka as a business event, and booked by the ledger, which
+  owns the accounting rules. Payments keep succeeding while the ledger, Kafka or Redis are down.
+- **An independent verifier.** A separate read-only process checks six invariants every few seconds
+  and detects rewritten history with checkpointed digests, even when every entry still balances.
+- **Observable.** Prometheus metrics, a Grafana dashboard provisioned from the repository, and alert
+  rules for the failures that matter.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     M([Merchant]) -- "POST /payments<br/>Idempotency-Key" --> P[payment-service]
-    P -- "charge, ranked on live stats,<br/>circuit breaker per provider" --> S["psp-simulator<br/>alpha / bravo / charlie"]
+    P -- "charge: ranked on live stats,<br/>circuit breaker per provider" --> S["psp-simulator<br/>alpha / bravo / charlie"]
     P --- R[("Redis<br/>rolling provider stats")]
-    P --- PDB[("payments DB<br/>payments, attempts, idempotency keys,<br/>routing rules, outbox")]
+    P --- PDB[("payments DB<br/>payments, attempts, keys,<br/>routing rules, outbox")]
     P -. "outbox relay publishes<br/>PaymentCaptured" .-> K{{"Kafka<br/>payments.captured.v1"}}
     K --> L[ledger-service]
-    K -. "poison / long outage" .-> D{{"dead-letter topic"}}
+    K -. "poison or long outage" .-> D{{"dead-letter topic"}}
     L --- LDB[("ledger DB<br/>accounts, entries, postings")]
+    V[verifier-worker] -. "reads, read-only" .-> LDB
+    V --- C[/"checkpoint volume"/]
+    PR[Prometheus] -. scrapes .-> P & L & V
+    PR --> G[Grafana]
 ```
 
-Each service owns its database and they only talk over HTTP. Both services use ports and
-adapters: the domain has no framework imports, and the database and HTTP clients sit behind
-interfaces.
+Each service owns its database. They talk over HTTP and Kafka, with one deliberate exception: the
+verifier reads the ledger database directly and read-only, because an independent check must not
+depend on the code it checks ([ADR-0015](docs/adr/0015-an-independent-verifier-with-checkpointed-history.md)).
+Both main services use ports and adapters: the domain has no framework imports.
 
 ## Run it
 
-Prerequisites: Docker. (JDK 21 and Maven 3.9+ only to build and test outside Docker.)
+Prerequisites: Docker, with about 5 GB of memory allowed for it. (JDK 21 and Maven 3.9+ only to build and test outside Docker.)
 
 ```bash
-docker compose -f infra/docker-compose.yml --profile app up -d --build --wait
+docker compose -f infra/docker-compose.yml --profile app up -d --build --wait                      # the system
+docker compose -f infra/docker-compose.yml --profile app --profile monitoring up -d --wait         # plus Prometheus and Grafana
 ```
 
 | | |
@@ -65,34 +74,52 @@ docker compose -f infra/docker-compose.yml --profile app up -d --build --wait
 | Payment API (Swagger UI) | http://localhost:8080/swagger-ui.html |
 | Ledger API (Swagger UI) | http://localhost:8081/swagger-ui.html |
 | PSP simulator admin | http://localhost:8082/admin/psps |
+| Verifier report | http://localhost:8083/verification |
+| Dashboard | http://localhost:3000 |
+| Prometheus (alerts) | http://localhost:9090/alerts |
 
-Try the failover yourself (PowerShell):
-
-```powershell
-$body = '{"merchantId":"merchant-1","amountPaise":49900,"method":"UPI"}'
-Invoke-RestMethod -Method Post -Uri http://localhost:8080/payments -ContentType application/json -Headers @{"Idempotency-Key"="demo-1"} -Body $body
-
-# kill provider alpha, then pay again with a new key
-Invoke-RestMethod -Method Put -Uri http://localhost:8082/admin/psps/alpha -ContentType application/json -Body '{"errorPercent":0,"declinePercent":0,"minLatencyMillis":0,"maxLatencyMillis":0,"mode":"DOWN"}'
-Invoke-RestMethod -Method Post -Uri http://localhost:8080/payments -ContentType application/json -Headers @{"Idempotency-Key"="demo-2"} -Body $body
-```
-
-The second response shows `alpha UNAVAILABLE` followed by `bravo APPROVED` in `attempts`.
-
-### End-to-end proof
+### See it work
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\e2e.ps1 -IncludeLedgerOutage
+powershell -File .\scripts\e2e.ps1 -IncludeLedgerOutage -IncludeRedisOutage -IncludeRules -IncludeKafka -IncludeVerifier
+powershell -File .\scripts\routing-demo.ps1      # traffic leaving a failing provider
+powershell -File .\scripts\verifier-demo.ps1     # rewriting history and being caught
 ```
 
-It pays, kills a provider, retries with the same key, checks the ledger balances and money
-is conserved, then stops the ledger, pays, restarts it, and checks the queued posting arrives.
+The end-to-end script pays, kills providers, takes the ledger, Redis and Kafka down in turn, replays a
+duplicate event, applies a routing rule, and finishes by asking the verifier whether the books are intact.
+
+## Benchmark: fixed vs adaptive routing
+
+Same load (20 payments/s for 120 s), same fault: at 30 s provider *alpha* becomes slower than the 2 s
+client timeout, and at 90 s it recovers. Only the routing strategy differs between runs; each run
+starts from a fresh service and empty routing statistics. After each run the benchmark waits for every
+capture to reach the ledger and asks the verifier whether the books balanced.
+
+```powershell
+powershell -File .\scripts\benchmark.ps1
+```
+
+<!-- Paste the table printed by the script (also saved to loadtest/results/summary.md). -->
+_Results: run the benchmark and paste the table here._
+
+How to read it, and its limits:
+
+- *wasted attempts / payment* is how many provider calls failed before a payment succeeded. It is the cost failover hides.
+- The providers are simulated and everything runs on one machine. The numbers show the shape of the
+  difference, not production performance, and they vary from run to run.
+- Adaptive routing recovers **conservatively** by design: alpha's recent failures stay in the
+  five-minute window, so traffic returns to it gradually. The *recovered* phase shows this.
+  Method and trade-offs: [ADR-0016](docs/adr/0016-observability-and-benchmark-method.md).
 
 ## Tests
 
 ```bash
-mvn verify          # unit + integration tests (Docker must be running for Testcontainers)
+mvn verify          # unit and integration tests; Docker must be running for Testcontainers
 ```
+Integration tests run on real PostgreSQL, Kafka and Redis in containers. They include 16-thread races on
+both idempotency paths, a real Kafka consumer with poison messages and redelivery, and tampering with the
+ledger behind its own guards to check that the verifier notices.
 
 ## Design decisions
 
@@ -102,22 +129,40 @@ mvn verify          # unit + integration tests (Docker must be running for Testc
 | [0002](docs/adr/0002-append-only-ledger-with-derived-balances.md) | Append-only ledger, balances derived from postings |
 | [0003](docs/adr/0003-jdbc-over-jpa-for-the-ledger.md) | Explicit SQL instead of JPA for the ledger |
 | [0004](docs/adr/0004-idempotent-posting-by-reference.md) | Ledger entries are idempotent by caller reference |
-| [0005](docs/adr/0005-model-provider-outcomes-explicitly.md) | PSP outcomes are a sealed type; only outages trigger failover |
-| [0006](docs/adr/0006-idempotency-claim-without-a-long-transaction.md) | Idempotency by claim row, no transaction across PSP calls |
+| [0005](docs/adr/0005-model-provider-outcomes-explicitly.md) | Provider outcomes are a sealed type; only outages trigger failover |
+| [0006](docs/adr/0006-idempotency-claim-without-a-long-transaction.md) | Idempotency by claim row, no transaction across provider calls |
 | [0007](docs/adr/0007-transactional-outbox-for-ledger-postings.md) | Transactional outbox for ledger postings |
+| [0008](docs/adr/0008-route-on-rolling-provider-statistics.md) | Route on rolling provider statistics |
+| [0009](docs/adr/0009-routing-fails-open-when-its-statistics-are-unavailable.md) | Routing fails open when its statistics are unavailable |
+| [0010](docs/adr/0010-circuit-breaker-per-provider.md) | A circuit breaker per provider |
+| [0011](docs/adr/0011-routing-rules-in-the-database.md) | Routing rules stored in the database |
+| [0012](docs/adr/0012-publish-business-events-and-let-the-ledger-own-the-accounting.md) | Publish business events; the ledger owns the accounting |
+| [0013](docs/adr/0013-consumer-error-handling-retry-transient-dead-letter-poison.md) | Consumer errors: retry transient failures, dead-letter poison |
+| [0014](docs/adr/0014-kafka-as-the-ledger-transport-with-the-outbox-kept.md) | Kafka as the ledger transport, with the outbox kept |
+| [0015](docs/adr/0015-an-independent-verifier-with-checkpointed-history.md) | An independent verifier with checkpointed history |
+| [0016](docs/adr/0016-observability-and-benchmark-method.md) | Observability and how routing is benchmarked |
 
 See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
 
+## Known gaps
+
+- The routing-rules API has no authentication, and rule changes have no audit trail.
+- The verifier's tamper evidence is only as strong as its checkpoint volume. Production needs a
+  write-once store for checkpoints (ADR-0015).
+- Dead letters (the topic and DEAD outbox rows) have no automated replay.
+- Providers are simulated. A real sandbox adapter, reconciliation against provider settlement files,
+  refunds and merchant webhooks are the next phase.
+- Single-node Kafka, Redis and PostgreSQL. High availability is out of scope.
+
 ## Roadmap
 
-- [x] **Phase 1, MVP:** ledger, idempotent payments, simulated PSPs with failover, outbox to the ledger
-- [x] **Phase 2, core (in progress):** adaptive routing, circuit breakers, rule engine, Kafka transport for the outbox
-- [ ] **Phase 2, remaining:** continuous invariant verifier, Prometheus and Grafana dashboards, routing benchmark (fixed vs adaptive)
-- [ ] **Phase 3, polish:** webhooks, reconciliation, refunds, Grafana dashboards, a real PSP sandbox adapter, chaos and load tests with published numbers
+- [x] **Phase 1, MVP:** ledger, idempotent payments, simulated providers with failover, outbox
+- [x] **Phase 2, core:** adaptive routing, circuit breakers, rule engine, Kafka transport, invariant verifier, metrics, dashboard, benchmark
+- [ ] **Phase 3, polish:** merchant webhooks, reconciliation against provider settlement files, refunds as reversing entries, a real PSP sandbox adapter, chaos tests
 
 ## Tech stack
-Java 21, Spring Boot 4, PostgreSQL 16, Redis, Kafka, Resilience4j, Flyway, Testcontainers, Docker.
-Planned: Prometheus/Grafana, k6.
+Java 21, Spring Boot 4, PostgreSQL 16, Redis, Kafka, Resilience4j, Flyway, Micrometer, Prometheus,
+Grafana, k6, Testcontainers, Docker.
 
 ## Disclaimer
 Paymesh is an engineering project. It uses simulated providers and virtual money. It does not

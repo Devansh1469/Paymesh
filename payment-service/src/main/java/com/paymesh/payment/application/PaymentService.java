@@ -35,6 +35,9 @@ public class PaymentService {
     private final TransactionTemplate tx;
     private final Clock clock;
 
+    private final PaymentMetrics metrics;
+
+
     public PaymentService(
             PaymentRepository payments,
             PaymentAttemptRepository attempts,
@@ -42,6 +45,7 @@ public class PaymentService {
             LedgerOutboxRepository outbox,
             ProviderSelector selector,
             FeePolicy fees,
+            PaymentMetrics metrics,
             TransactionTemplate tx,
             Clock clock) {
         this.payments = payments;
@@ -50,6 +54,7 @@ public class PaymentService {
         this.outbox = outbox;
         this.selector = selector;
         this.fees = fees;
+        this.metrics = metrics;
         this.tx = tx;
         this.clock = clock;
     }
@@ -79,7 +84,10 @@ public class PaymentService {
         if (!claimed) {
             return replay(command);
         }
-        return new PaymentResult(view(process(payment)), true);
+        Payment settled = process(payment);
+        PaymentView view = view(settled);
+        metrics.completed(settled.status(), view.attempts().size());
+        return new PaymentResult(view, true);
     }
 
     public PaymentView get(UUID id) {

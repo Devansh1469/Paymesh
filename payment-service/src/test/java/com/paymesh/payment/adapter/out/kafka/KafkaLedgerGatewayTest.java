@@ -23,6 +23,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.testcontainers.kafka.KafkaContainer;
+import org.apache.kafka.clients.admin.AdminClient; // Creates and manages Kafka topics.
+import org.apache.kafka.clients.admin.AdminClientConfig; // Configures Kafka AdminClient.
+import org.apache.kafka.clients.admin.NewTopic; // Defines a new Kafka topic.
+import org.junit.jupiter.api.BeforeAll; // Runs setup once before all tests.
+import java.util.concurrent.TimeUnit; // Provides timeout units.
 
 class KafkaLedgerGatewayTest {
 
@@ -31,6 +36,19 @@ class KafkaLedgerGatewayTest {
 
     static {
         KAFKA.start();
+    }
+    @BeforeAll
+    static void createTopic() throws Exception {
+        Map<String, Object> config = Map.of(
+                AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG,
+                KAFKA.getBootstrapServers()
+        );
+
+        try (AdminClient admin = AdminClient.create(config)) {
+            admin.createTopics(List.of(
+                    new NewTopic(Topics.PAYMENT_CAPTURED, 1, (short) 1)
+            )).all().get(10, TimeUnit.SECONDS);
+        }
     }
 
     private static KafkaTemplate<Object, Object> template(String bootstrapServers, Map<String, Object> overrides) {
@@ -111,4 +129,5 @@ class KafkaLedgerGatewayTest {
 
         assertThat(gateway.recordCapture(event())).isInstanceOf(LedgerOutcome.Rejected.class);
     }
+
 }

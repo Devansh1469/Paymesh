@@ -17,6 +17,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
+import io.micrometer.core.instrument.MeterRegistry;
 
 /** Each test uses its own merchant, so idempotency keys never collide across tests. */
 @Import(StubProviders.class)
@@ -27,6 +28,8 @@ class PaymentServiceTest extends PostgresTestSupport {
 
     @Autowired
     private SwitchableProviderSelector selector;
+
+    @Autowired private MeterRegistry meters;
 
     private final String merchant = "m-" + UUID.randomUUID();
     private final ScriptedProvider alpha = ScriptedProvider.returning("alpha", new ChargeOutcome.Approved("a-ref"));
@@ -138,5 +141,23 @@ class PaymentServiceTest extends PostgresTestSupport {
         assertThat(result.view().payment().status()).isEqualTo(PaymentStatus.FAILED);
         assertThat(result.view().payment().failureReason()).isEqualTo("no provider available");
         assertThat(result.view().attempts()).isEmpty();
+    }
+
+        private double completed(String status) {
+        return meters.counter("paymesh.payments.completed", "status", status).count();
+    }
+
+    @Test
+    void reportsEachCompletedPaymentByOutcome() {
+        selector.use(alpha);
+        double succeededBefore = completed("succeeded");
+        double failedBefore = completed("failed");
+
+        payments.create(command(newKey()));
+        selector.use(ScriptedProvider.returning("alpha", new ChargeOutcome.Declined("NO_FUNDS")));
+        payments.create(command(newKey()));
+
+        assertThat(completed("succeeded") - succeededBefore).isEqualTo(1);
+        assertThat(completed("failed") - failedBefore).isEqualTo(1);
     }
 }

@@ -22,4 +22,6 @@ public interface LedgerOutboxRepository {
     void reschedule(long id, Instant nextAttemptAt, String error);
 
     void markDead(long id, String error);
+
+    OutboxStats stats();
 }

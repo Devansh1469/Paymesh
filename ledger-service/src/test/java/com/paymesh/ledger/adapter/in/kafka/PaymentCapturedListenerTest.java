@@ -11,6 +11,9 @@ import com.paymesh.ledger.PostgresTestSupport;
 import com.paymesh.ledger.application.LedgerService;
 import com.paymesh.ledger.domain.AccountType;
 import com.paymesh.ledger.domain.NotFoundException;
+
+import io.micrometer.core.instrument.MeterRegistry;
+
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -26,6 +29,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 
+import io.micrometer.core.instrument.MeterRegistry;
+
 /**
  * Each test uses its own merchant and its own message key. Messages with the same key share a
  * partition and are handled in order, which lets a test know that an earlier message was
@@ -40,6 +45,8 @@ class PaymentCapturedListenerTest extends PostgresTestSupport {
 
     @Autowired
     private LedgerService ledger;
+
+    @Autowired private MeterRegistry meters;
 
     @Value("${spring.kafka.bootstrap-servers}")
     private String bootstrapServers;
@@ -105,6 +112,8 @@ class PaymentCapturedListenerTest extends PostgresTestSupport {
         send(capture(UUID.randomUUID(), 10_000, 200)); // same key, so handled after the duplicate
 
         await().atMost(PATIENCE).untilAsserted(() -> assertThat(merchantBalance()).isEqualTo(48_902 + 9_800));
+
+        assertThat(meters.counter("paymesh.ledger.captures", "result", "already_booked").count()).isGreaterThanOrEqualTo(1);
     }
 
     @Test
@@ -114,6 +123,8 @@ class PaymentCapturedListenerTest extends PostgresTestSupport {
 
         await().atMost(PATIENCE).untilAsserted(() -> assertThat(merchantBalance()).isEqualTo(48_902));
         assertThat(awaitDeadLetter()).isEqualTo("this is not an event");
+        assertThat(meters.counter("paymesh.ledger.dead.letters", "reason", "MalformedEventException").count())
+                .isGreaterThanOrEqualTo(1);
     }
 
     @Test
