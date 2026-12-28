@@ -9,5 +9,11 @@ public final class Topics {
     /** Captures the ledger could not process, kept for inspection and replay. */
     public static final String PAYMENT_CAPTURED_DLT = PAYMENT_CAPTURED + ".dlt";
 
+    /** Refunds, keyed by payment id so a payment's capture and refunds share a partition on the producer side. */
+    public static final String PAYMENT_REFUNDED = "payments.refunded.v1";
+
+    /** Refunds the ledger could not process. */
+    public static final String PAYMENT_REFUNDED_DLT = PAYMENT_REFUNDED + ".dlt";
+
     private Topics() {}
 }
