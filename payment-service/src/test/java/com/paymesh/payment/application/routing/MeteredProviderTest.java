@@ -8,6 +8,8 @@ import com.paymesh.payment.ScriptedProvider;
 import com.paymesh.payment.domain.PaymentMethod;
 import com.paymesh.payment.domain.provider.ChargeOutcome;
 import com.paymesh.payment.domain.provider.ChargeRequest;
+import com.paymesh.payment.domain.provider.RefundOutcome;
+import com.paymesh.payment.domain.provider.RefundRequest;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.UUID;
@@ -84,6 +86,61 @@ class MeteredProviderTest {
             for (int i = 0; i < times; i++) {
                 provider.charge(request);
             }
+        }
+    }
+
+        private final RefundRequest refundRequest =
+            new RefundRequest("refund-1", UUID.randomUUID(), "sim_charge_1", Money.ofRupees(1));
+
+    private double refunds(String outcome) {
+        return registry.get("paymesh.provider.refunds").tag("provider", "alpha").tag("outcome", outcome).counter().count();
+    }
+
+    @Test
+    void refundSeriesExistBeforeTheFirstRefund() {
+        new MeteredProvider(ScriptedProvider.returning("alpha", new ChargeOutcome.Approved("r")), registry);
+
+        assertThat(refunds("refunded")).isZero();
+        assertThat(refunds("rejected")).isZero();
+        assertThat(refunds("unavailable")).isZero();
+    }
+
+    @Test
+    void countsEachRefundOutcomeSeparatelyAndReturnsItUnchanged() {
+        RefundOutcome refunded = new RefundOutcome.Refunded("simref_1");
+        MeteredProvider provider = new MeteredProvider(
+                ScriptedProvider.returning("alpha", new ChargeOutcome.Approved("r")).refundingWith(refunded), registry);
+
+        assertThat(provider.refund(refundRequest)).isSameAs(refunded);
+        provider.refund(refundRequest);
+
+        assertThat(refunds("refunded")).isEqualTo(2);
+        assertThat(refunds("rejected")).isZero();
+    }
+
+        @Test
+    void aRefundThatThrowsIsCountedAsUnavailableAndTheExceptionPropagates() {
+        MeteredProvider provider = new MeteredProvider(new ThrowingRefundProvider(), registry);
+
+        assertThatThrownBy(() -> provider.refund(refundRequest)).isInstanceOf(IllegalStateException.class);
+
+        assertThat(refunds("unavailable")).isEqualTo(1);
+    }
+
+    private static final class ThrowingRefundProvider implements com.paymesh.payment.domain.provider.PaymentProvider {
+        @Override
+        public String name() {
+            return "alpha";
+        }
+
+        @Override
+        public ChargeOutcome charge(ChargeRequest request) {
+            return new ChargeOutcome.Approved("r");
+        }
+
+        @Override
+        public RefundOutcome refund(RefundRequest request) {
+            throw new IllegalStateException("adapter bug");
         }
     }
 }

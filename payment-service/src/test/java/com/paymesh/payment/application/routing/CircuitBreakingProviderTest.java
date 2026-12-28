@@ -9,6 +9,8 @@ import com.paymesh.payment.ScriptedProvider;
 import com.paymesh.payment.domain.PaymentMethod;
 import com.paymesh.payment.domain.provider.ChargeOutcome;
 import com.paymesh.payment.domain.provider.ChargeRequest;
+import com.paymesh.payment.domain.provider.RefundOutcome;
+import com.paymesh.payment.domain.provider.RefundRequest;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import java.time.Duration;
@@ -168,5 +170,62 @@ class CircuitBreakingProviderTest {
     void reportsTheDelegatesName() {
         assertThat(new CircuitBreakingProvider(ScriptedProvider.returning("bravo", APPROVED), breaker()).name())
                 .isEqualTo("bravo");
+    }
+
+    private final RefundRequest refundRequest =
+            new RefundRequest("refund-1", UUID.randomUUID(), "sim_charge_1", Money.ofRupees(1));
+
+    @Test
+    void refundsPassThroughWhileClosed() {
+        RefundOutcome refunded = new RefundOutcome.Refunded("simref_1");
+        CircuitBreakingProvider provider = new CircuitBreakingProvider(
+                ScriptedProvider.returning("alpha", APPROVED).refundingWith(refunded), breaker());
+
+        assertThat(provider.refund(refundRequest)).isSameAs(refunded);
+    }
+
+    @Test
+    void aRefusedRefundIsNotAFailureAndNeverOpensTheCircuit() {
+        CircuitBreaker breaker = breaker();
+        ScriptedProvider refusing = ScriptedProvider.returning("alpha", APPROVED)
+                .refundingWith(new RefundOutcome.Rejected("EXCEEDS_CHARGE"));
+        CircuitBreakingProvider provider = new CircuitBreakingProvider(refusing, breaker);
+
+        for (int i = 0; i < 20; i++) {
+            provider.refund(refundRequest);
+        }
+
+        assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        assertThat(refusing.refundCalls()).isEqualTo(20);
+    }
+
+    @Test
+    void unavailableRefundsOpenTheSameCircuitChargesUse() {
+        CircuitBreaker breaker = breaker();
+        ScriptedProvider down = ScriptedProvider.returning("alpha", APPROVED)
+                .refundingWith(new RefundOutcome.Unavailable("HTTP 503"));
+        CircuitBreakingProvider provider = new CircuitBreakingProvider(down, breaker);
+
+        for (int i = 0; i < 4; i++) {
+            provider.refund(refundRequest);
+        }
+
+        assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        // Charges to the same provider are now refused too, without reaching it.
+        assertThat(provider.charge(request)).isEqualTo(new ChargeOutcome.Unavailable("circuit open"));
+        assertThat(down.calls()).isZero();
+    }
+
+    @Test
+    void anOpenCircuitRefusesARefundWithoutCallingTheProvider() {
+        CircuitBreaker breaker = breaker();
+        ScriptedProvider provider = ScriptedProvider.returning("alpha", APPROVED)
+                .refundingWith(new RefundOutcome.Refunded("simref_1"));
+        breaker.transitionToOpenState();
+
+        RefundOutcome outcome = new CircuitBreakingProvider(provider, breaker).refund(refundRequest);
+
+        assertThat(outcome).isEqualTo(new RefundOutcome.Unavailable("circuit open"));
+        assertThat(provider.refundCalls()).isZero();
     }
 }

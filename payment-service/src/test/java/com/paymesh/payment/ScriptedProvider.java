@@ -3,6 +3,8 @@ package com.paymesh.payment;
 import com.paymesh.payment.domain.provider.ChargeOutcome;
 import com.paymesh.payment.domain.provider.ChargeRequest;
 import com.paymesh.payment.domain.provider.PaymentProvider;
+import com.paymesh.payment.domain.provider.RefundOutcome;
+import com.paymesh.payment.domain.provider.RefundRequest;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
@@ -11,7 +13,9 @@ public final class ScriptedProvider implements PaymentProvider {
 
     private final String name;
     private final Supplier<ChargeOutcome> behaviour;
+    private volatile Supplier<RefundOutcome> refundBehaviour = () -> new RefundOutcome.Rejected("refunds not scripted");
     private final AtomicInteger calls = new AtomicInteger();
+    private final AtomicInteger refundCalls = new AtomicInteger();
 
     public ScriptedProvider(String name, Supplier<ChargeOutcome> behaviour) {
         this.name = name;
@@ -20,6 +24,12 @@ public final class ScriptedProvider implements PaymentProvider {
 
     public static ScriptedProvider returning(String name, ChargeOutcome outcome) {
         return new ScriptedProvider(name, () -> outcome);
+    }
+
+    /** Scripts what every refund answers. Returns the provider, so it chains. */
+    public ScriptedProvider refundingWith(RefundOutcome outcome) {
+        this.refundBehaviour = () -> outcome;
+        return this;
     }
 
     @Override
@@ -33,7 +43,17 @@ public final class ScriptedProvider implements PaymentProvider {
         return behaviour.get();
     }
 
+    @Override
+    public RefundOutcome refund(RefundRequest request) {
+        refundCalls.incrementAndGet();
+        return refundBehaviour.get();
+    }
+
     public int calls() {
         return calls.get();
+    }
+
+    public int refundCalls() {
+        return refundCalls.get();
     }
 }

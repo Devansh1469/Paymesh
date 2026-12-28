@@ -125,4 +125,5 @@ class CircuitBreakerRoutingTest {
         assertThat(alpha.calls()).isGreaterThan(callsWhileOpen); // it is receiving traffic again
         assertThat(selector.candidates(payment)).contains(alphaGuarded);
     }
+    
 }

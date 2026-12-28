@@ -11,6 +11,8 @@ import com.paymesh.payment.domain.provider.ChargeOutcome;
 import com.paymesh.payment.domain.provider.ChargeRequest;
 import com.paymesh.payment.domain.routing.ProviderStatsStore;
 import com.paymesh.payment.domain.routing.ProviderWindows;
+import com.paymesh.payment.domain.provider.RefundOutcome;
+import com.paymesh.payment.domain.provider.RefundRequest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -108,5 +110,18 @@ class StatsRecordingProviderTest {
     void reportsTheDelegatesName() {
         assertThat(wrap(ScriptedProvider.returning("bravo", new ChargeOutcome.Approved("r"))).name())
                 .isEqualTo("bravo");
+    }
+
+    @Test
+    void refundsAreDelegatedAndNeverCountAsChargeStatistics() {
+        RefundOutcome refunded = new RefundOutcome.Refunded("simref_1");
+        ScriptedProvider provider = ScriptedProvider.returning("alpha", new ChargeOutcome.Approved("r")).refundingWith(refunded);
+
+        RefundOutcome outcome = wrap(provider).refund(
+                new RefundRequest("refund-1", UUID.randomUUID(), "sim_charge_1", Money.ofRupees(1)));
+
+        assertThat(outcome).isSameAs(refunded);
+        assertThat(store.records).isEmpty();
+        assertThat(store.recordCalls).isZero();
     }
 }

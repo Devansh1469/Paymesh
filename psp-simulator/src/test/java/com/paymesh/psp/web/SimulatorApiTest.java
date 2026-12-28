@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.paymesh.psp.simulator.PspConfig;
 import com.paymesh.psp.simulator.PspMode;
 import com.paymesh.psp.simulator.PspSimulator;
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,5 +76,43 @@ class SimulatorApiTest {
         mvc.perform(post("/psps/alpha/charges").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reference\":\"r-1\",\"amountPaise\":0}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void refundsAnApprovedCharge() throws Exception {
+        String charge = mvc.perform(post("/psps/alpha/charges").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reference\":\"refundable-1\",\"amountPaise\":1000}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String pspReference = JsonPath.read(charge, "$.pspReference");
+
+        mvc.perform(post("/psps/alpha/refunds").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reference\":\"refund-1\",\"chargeReference\":\"%s\",\"amountPaise\":400}".formatted(pspReference)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REFUNDED"))
+                .andExpect(jsonPath("$.pspReference").exists());
+    }
+
+    @Test
+    void refundingAnUnknownChargeIsARejectionNotAnError() throws Exception {
+        mvc.perform(post("/psps/alpha/refunds").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reference\":\"refund-x\",\"chargeReference\":\"sim_missing\",\"amountPaise\":400}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"))
+                .andExpect(jsonPath("$.rejectReason").value("UNKNOWN_CHARGE"));
+    }
+
+    @Test
+    void anInvalidRefundIs400() throws Exception {
+        mvc.perform(post("/psps/alpha/refunds").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reference\":\"refund-1\",\"chargeReference\":\"sim_x\",\"amountPaise\":0}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void refundingAtAnUnknownPspIs404() throws Exception {
+        mvc.perform(post("/psps/nope/refunds").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reference\":\"refund-1\",\"chargeReference\":\"sim_x\",\"amountPaise\":100}"))
+                .andExpect(status().isNotFound());
     }
 }

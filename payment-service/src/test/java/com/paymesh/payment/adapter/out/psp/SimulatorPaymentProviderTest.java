@@ -12,6 +12,8 @@ import com.paymesh.common.money.Money;
 import com.paymesh.payment.domain.PaymentMethod;
 import com.paymesh.payment.domain.provider.ChargeOutcome;
 import com.paymesh.payment.domain.provider.ChargeRequest;
+import com.paymesh.payment.domain.provider.RefundOutcome;
+import com.paymesh.payment.domain.provider.RefundRequest;
 import java.io.IOException;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -74,5 +76,54 @@ class SimulatorPaymentProviderTest {
                 .andRespond(withSuccess("{\"status\":\"PENDING\"}", MediaType.APPLICATION_JSON));
 
         assertThat(provider.charge(request)).isInstanceOf(ChargeOutcome.Unavailable.class);
+    }
+
+    private final RefundRequest refundRequest =
+            new RefundRequest("refund-1", UUID.randomUUID(), "sim_charge_1", Money.ofPaise(4_000));
+
+    @Test
+    void mapsARefundAndSendsTheChargeReference() {
+        server.expect(requestTo("http://psp.test/psps/alpha/refunds"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.reference").value("refund-1"))
+                .andExpect(jsonPath("$.chargeReference").value("sim_charge_1"))
+                .andExpect(jsonPath("$.amountPaise").value(4_000))
+                .andRespond(withSuccess("{\"status\":\"REFUNDED\",\"pspReference\":\"simref_1\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(provider.refund(refundRequest)).isEqualTo(new RefundOutcome.Refunded("simref_1"));
+    }
+
+    @Test
+    void mapsARefusedRefundToARejection() {
+        server.expect(requestTo("http://psp.test/psps/alpha/refunds"))
+                .andRespond(withSuccess(
+                        "{\"status\":\"REJECTED\",\"pspReference\":\"simref_1\",\"rejectReason\":\"EXCEEDS_CHARGE\"}",
+                        MediaType.APPLICATION_JSON));
+
+        assertThat(provider.refund(refundRequest)).isEqualTo(new RefundOutcome.Rejected("EXCEEDS_CHARGE"));
+    }
+
+    @Test
+    void aServerErrorOnARefundIsUnavailable() {
+        server.expect(requestTo("http://psp.test/psps/alpha/refunds"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+        assertThat(provider.refund(refundRequest)).isInstanceOf(RefundOutcome.Unavailable.class);
+    }
+
+    @Test
+    void aConnectionFailureOnARefundIsUnavailable() {
+        server.expect(requestTo("http://psp.test/psps/alpha/refunds"))
+                .andRespond(withException(new IOException("connect timed out")));
+
+        assertThat(provider.refund(refundRequest)).isInstanceOf(RefundOutcome.Unavailable.class);
+    }
+
+    @Test
+    void anUnknownRefundStatusIsUnavailableNotARefusal() {
+        server.expect(requestTo("http://psp.test/psps/alpha/refunds"))
+                .andRespond(withSuccess("{\"status\":\"PENDING\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(provider.refund(refundRequest)).isInstanceOf(RefundOutcome.Unavailable.class);
     }
 }
