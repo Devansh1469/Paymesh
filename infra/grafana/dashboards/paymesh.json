@@ -1,0 +1,196 @@
+{
+  "uid": "paymesh-overview",
+  "title": "Paymesh",
+  "tags": ["paymesh"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Ledger verification",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [{ "type": "value", "options": {
+            "1": { "text": "ALL CHECKS PASS", "color": "green", "index": 0 },
+            "0": { "text": "VIOLATION", "color": "red", "index": 1 },
+            "-1": { "text": "UNKNOWN", "color": "orange", "index": 2 } } }],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "value",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [{ "expr": "min(paymesh_verifier_status)", "refId": "A" }]
+    },
+    {
+      "id": 2, "type": "stat", "title": "Payments / s",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 1,
+        "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] },
+      "options": { "colorMode": "value", "graphMode": "area", "textMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [{ "expr": "sum(rate(paymesh_payments_completed_total[1m]))", "refId": "A" }]
+    },
+    {
+      "id": 3, "type": "stat", "title": "Payment success ratio",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 1,
+        "thresholds": { "mode": "absolute", "steps": [
+          { "color": "red", "value": null }, { "color": "yellow", "value": 0.95 }, { "color": "green", "value": 0.99 }] } },
+        "overrides": [] },
+      "options": { "colorMode": "value", "graphMode": "none", "textMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [{ "expr": "sum(rate(paymesh_payments_completed_total{status=\"succeeded\"}[1m])) / sum(rate(paymesh_payments_completed_total[1m]))", "refId": "A" }]
+    },
+    {
+      "id": 4, "type": "stat", "title": "Captures waiting for the ledger",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "short",
+        "thresholds": { "mode": "absolute", "steps": [
+          { "color": "green", "value": null }, { "color": "yellow", "value": 50 }, { "color": "red", "value": 500 }] } },
+        "overrides": [] },
+      "options": { "colorMode": "value", "graphMode": "area", "textMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [{ "expr": "sum(paymesh_outbox_pending)", "refId": "A" }]
+    },
+    {
+      "id": 5, "type": "stat", "title": "Oldest waiting capture",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "s",
+        "thresholds": { "mode": "absolute", "steps": [
+          { "color": "green", "value": null }, { "color": "yellow", "value": 30 }, { "color": "red", "value": 300 }] } },
+        "overrides": [] },
+      "options": { "colorMode": "value", "graphMode": "none", "textMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [{ "expr": "max(paymesh_outbox_oldest_pending_age_seconds)", "refId": "A" }]
+    },
+    {
+      "id": 6, "type": "stat", "title": "Dead letters (outbox + topic)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "short",
+        "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } },
+        "overrides": [] },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [{ "expr": "(sum(increase(paymesh_ledger_dead_letters_total[1h])) or vector(0)) + (sum(paymesh_outbox_dead) or vector(0))", "refId": "A" }]
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Calls per provider (stacked): where traffic goes",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "ops", "custom": { "fillOpacity": 30, "stacking": { "mode": "normal", "group": "A" } } }, "overrides": [] },
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "expr": "sum by (provider) (rate(paymesh_provider_calls_total[30s]))", "legendFormat": "{{provider}}", "refId": "A" }]
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Unavailable ratio per provider",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "expr": "sum by (provider) (rate(paymesh_provider_calls_total{outcome=\"unavailable\"}[30s])) / sum by (provider) (rate(paymesh_provider_calls_total[30s]))", "legendFormat": "{{provider}}", "refId": "A" }]
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "Provider p95 latency",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, provider) (rate(paymesh_provider_latency_seconds_bucket[30s])))", "legendFormat": "{{provider}}", "refId": "A" }]
+    },
+    {
+      "id": 10, "type": "state-timeline", "title": "Circuit breaker state",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [{ "type": "value", "options": {
+            "0": { "text": "CLOSED", "color": "green", "index": 0 },
+            "1": { "text": "HALF-OPEN", "color": "yellow", "index": 1 },
+            "2": { "text": "OPEN", "color": "red", "index": 2 } } }],
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+        },
+        "overrides": []
+      },
+      "options": { "showValue": "never", "mergeValues": true, "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" } },
+      "targets": [{ "expr": "paymesh_circuit_state", "legendFormat": "{{provider}}", "refId": "A" }]
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "Attempts per payment (above 1 = failover cost)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 20 },
+      "fieldConfig": { "defaults": { "unit": "short", "min": 1 }, "overrides": [] },
+      "options": { "legend": { "showLegend": false, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } },
+      "targets": [{ "expr": "sum(rate(paymesh_payment_attempts_sum[1m])) / sum(rate(paymesh_payment_attempts_count[1m]))", "legendFormat": "attempts", "refId": "A" }]
+    },
+    {
+      "id": 12, "type": "timeseries", "title": "POST /payments p95 latency",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 20 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": { "legend": { "showLegend": false, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{application=\"payment-service\",method=\"POST\",uri=\"/payments\"}[1m])))", "legendFormat": "p95", "refId": "A" }]
+    },
+    {
+      "id": 13, "type": "timeseries", "title": "Routing statistics degraded (1 = Redis skipped)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 20 },
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "max": 1 }, "overrides": [] },
+      "options": { "legend": { "showLegend": false, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } },
+      "targets": [{ "expr": "max(paymesh_routing_stats_degraded)", "legendFormat": "degraded", "refId": "A" }]
+    },
+    {
+      "id": 14, "type": "timeseries", "title": "Ledger bookings per second",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 28 },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "expr": "sum by (result) (rate(paymesh_ledger_captures_total[1m]))", "legendFormat": "{{result}}", "refId": "A" }]
+    },
+    {
+      "id": 15, "type": "timeseries", "title": "Kafka consumer lag (max records behind)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 28 },
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "showLegend": false, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } },
+      "targets": [{ "expr": "max(kafka_consumer_fetch_manager_records_lag_max{application=\"ledger-service\"})", "legendFormat": "lag", "refId": "A" }]
+    },
+    {
+      "id": 16, "type": "timeseries", "title": "Outbox depth",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 28 },
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        { "expr": "sum(paymesh_outbox_pending)", "legendFormat": "pending", "refId": "A" },
+        { "expr": "sum(paymesh_outbox_dead)", "legendFormat": "dead", "refId": "B" }
+      ]
+    },
+    {
+      "id": 17, "type": "timeseries", "title": "Verifier violations by check",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 36 },
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "expr": "paymesh_verifier_violations", "legendFormat": "{{check}}", "refId": "A" }]
+    },
+    {
+      "id": 18, "type": "timeseries", "title": "Seconds since the last verification",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 36 },
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "showLegend": false, "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } },
+      "targets": [{ "expr": "time() - max(paymesh_verifier_last_run_timestamp_seconds)", "legendFormat": "age", "refId": "A" }]
+    }
+  ]
+}

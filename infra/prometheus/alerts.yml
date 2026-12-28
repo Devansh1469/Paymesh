@@ -1,0 +1,42 @@
+groups:
+  - name: paymesh
+    rules:
+      - alert: LedgerInvariantViolated
+        expr: min(paymesh_verifier_status) == 0
+        labels: {severity: critical}
+        annotations:
+          summary: "The ledger verifier found a violation. Money may have been created, destroyed or rewritten."
+
+      - alert: LedgerVerifierBlind
+        expr: min(paymesh_verifier_status) == -1 or (time() - max(paymesh_verifier_last_run_timestamp_seconds)) > 120
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "The verifier cannot confirm the ledger is correct (a check cannot run, or it has stopped running)."
+
+      - alert: CaptureOutboxStuck
+        expr: max(paymesh_outbox_oldest_pending_age_seconds) > 300
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "A captured payment has waited over 5 minutes to reach the ledger."
+
+      - alert: DeadLetters
+        expr: (sum(increase(paymesh_ledger_dead_letters_total[5m])) or vector(0)) + (sum(paymesh_outbox_dead) or vector(0)) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Captures were dead-lettered (outbox rows or the dead-letter topic). A person has to look."
+
+      - alert: ProviderCircuitOpen
+        expr: max by (provider) (paymesh_circuit_state) == 2
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "The circuit for provider {{ $labels.provider }} has been open for over a minute."
+
+      - alert: RoutingStatisticsDegraded
+        expr: max(paymesh_routing_stats_degraded) == 1
+        for: 2m
+        labels: {severity: info}
+        annotations:
+          summary: "Routing has fallen back to the configured order because Redis is unreachable."
