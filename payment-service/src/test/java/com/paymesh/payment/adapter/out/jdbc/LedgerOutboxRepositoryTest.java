@@ -75,4 +75,28 @@ class LedgerOutboxRepositoryTest extends PostgresTestSupport {
         assertThat(second).extracting(OutboxItem::paymentId).doesNotContain(payment.id());
         assertThat(afterLease).extracting(OutboxItem::paymentId).contains(payment.id());
     }
+
+    @Test
+    void statsCountPendingAndDeadRowsAndFindTheOldestPending() {
+        var before = outbox.stats();
+        Payment payment = Payment.create("m-" + UUID.randomUUID(), Money.ofRupees(10), PaymentMethod.UPI, clock)
+                .startProcessing(clock)
+                .succeed("alpha", clock);
+        payments.insert(payment);
+        outbox.enqueue(payment.id(), Money.ofPaise(20), clock.instant());
+
+        var queued = outbox.stats();
+
+        assertThat(queued.pending()).isEqualTo(before.pending() + 1);
+        assertThat(queued.oldestPending()).isNotNull();
+
+        long id = outbox.claimDue(clock.instant().plus(Duration.ofSeconds(1)), Duration.ofMinutes(5), 1000).stream()
+                .filter(item -> item.paymentId().equals(payment.id()))
+                .findFirst().orElseThrow().id();
+        outbox.markDead(id, "test");
+
+        var afterDeath = outbox.stats();
+        assertThat(afterDeath.pending()).isEqualTo(before.pending());
+        assertThat(afterDeath.dead()).isEqualTo(before.dead() + 1);
+    }
 }
