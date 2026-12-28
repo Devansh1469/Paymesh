@@ -4,6 +4,8 @@ import com.paymesh.psp.simulator.ChargeRequest;
 import com.paymesh.psp.simulator.ChargeResponse;
 import com.paymesh.psp.simulator.PspConfig;
 import com.paymesh.psp.simulator.PspSimulator;
+import com.paymesh.psp.simulator.RefundRequest;
+import com.paymesh.psp.simulator.RefundResponse;
 import jakarta.validation.Valid;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -28,6 +30,11 @@ class SimulatorController {
     @PostMapping("/psps/{psp}/charges")
     ChargeResponse charge(@PathVariable String psp, @Valid @RequestBody ChargeRequest request) {
         return simulator.charge(psp, request);
+    }
+
+    @PostMapping("/psps/{psp}/refunds")
+    RefundResponse refund(@PathVariable String psp, @Valid @RequestBody RefundRequest request) {
+        return simulator.refund(psp, request);
     }
 
     /** Control plane, used by the demo and chaos scripts to degrade or kill a PSP at runtime. */
