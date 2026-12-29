@@ -16,4 +16,9 @@ class KafkaTopicsConfig {
     NewTopic paymentCapturedTopic() {
         return TopicBuilder.name(Topics.PAYMENT_CAPTURED).partitions(3).replicas(1).build();
     }
+    
+        @Bean
+    NewTopic paymentRefundedTopic() {
+        return TopicBuilder.name(Topics.PAYMENT_REFUNDED).partitions(3).replicas(1).build();
+    }
 }

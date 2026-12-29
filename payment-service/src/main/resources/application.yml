@@ -101,4 +101,14 @@ paymesh:
       batch-size: 50
       base-backoff: 1s
       max-backoff: 5m
+  refunds:
+    worker:
+      enabled: true
+      poll-interval-millis: 1000
+      # Longer than the provider's HTTP timeouts, so a slow call is not claimed twice.
+      lease: 30s
+      batch-size: 20
+      # A refund that cannot reach its provider is retried with growing pauses, for as long as it takes.
+      base-backoff: 2s
+      max-backoff: 5m
     

@@ -92,4 +92,16 @@ class JdbcPaymentRepository implements PaymentRepository {
                 Timestamps.fromDb(rs, "created_at"),
                 Timestamps.fromDb(rs, "updated_at"));
     }
+
+    @Override
+    public Optional<Payment> lockById(UUID id) {
+        return jdbc.sql("""
+                        SELECT id, merchant_id, amount_paise, method, status, provider, failure_reason,
+                               created_at, updated_at
+                          FROM payments WHERE id = :id FOR UPDATE
+                        """)
+                .param("id", id)
+                .query(JdbcPaymentRepository::map)
+                .optional();
+    }
 }
