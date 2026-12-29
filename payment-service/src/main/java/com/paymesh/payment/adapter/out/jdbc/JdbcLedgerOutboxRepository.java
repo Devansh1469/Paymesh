@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -26,13 +27,34 @@ class JdbcLedgerOutboxRepository implements LedgerOutboxRepository {
     @Override
     public void enqueue(UUID paymentId, Money fee, Instant now) {
         jdbc.sql("""
-                        INSERT INTO ledger_outbox (payment_id, fee_paise, next_attempt_at, created_at)
-                        VALUES (:paymentId, :fee, :now, :now)
+                        INSERT INTO ledger_outbox (kind, payment_id, fee_paise, next_attempt_at, created_at)
+                        VALUES ('CAPTURE', :paymentId, :fee, :now, :now)
                         """)
                 .param("paymentId", paymentId)
                 .param("fee", fee.paise())
                 .param("now", Timestamps.toDb(now))
                 .update();
+    }
+
+    @Override
+    public void enqueueRefund(UUID refundId, UUID paymentId, Instant now) {
+        jdbc.sql("""
+                        INSERT INTO ledger_outbox (kind, payment_id, refund_id, next_attempt_at, created_at)
+                        VALUES ('REFUND', :paymentId, :refundId, :now, :now)
+                        """)
+                .param("paymentId", paymentId)
+                .param("refundId", refundId)
+                .param("now", Timestamps.toDb(now))
+                .update();
+    }
+
+    @Override
+    public Optional<Money> captureFee(UUID paymentId) {
+        return jdbc.sql("SELECT fee_paise FROM ledger_outbox WHERE kind = 'CAPTURE' AND payment_id = :id")
+                .param("id", paymentId)
+                .query(Long.class)
+                .optional()
+                .map(Money::ofPaise);
     }
 
     /**
@@ -50,16 +72,24 @@ class JdbcLedgerOutboxRepository implements LedgerOutboxRepository {
                                        ORDER BY id
                                        LIMIT :limit
                                          FOR UPDATE SKIP LOCKED)
-                     RETURNING id, payment_id, fee_paise, attempts
+                     RETURNING id, kind, payment_id, refund_id, fee_paise, attempts
                         """)
                 .param("leaseUntil", Timestamps.toDb(now.plus(lease)))
                 .param("now", Timestamps.toDb(now))
                 .param("limit", limit)
-                .query((rs, rowNum) -> new OutboxItem(
-                        rs.getLong("id"),
-                        rs.getObject("payment_id", UUID.class),
-                        Money.ofPaise(rs.getLong("fee_paise")),
-                        rs.getInt("attempts")))
+                .query((rs, rowNum) -> {
+                    long id = rs.getLong("id");
+                    UUID paymentId = rs.getObject("payment_id", UUID.class);
+                    int attempts = rs.getInt("attempts");
+                    String kind = rs.getString("kind");
+                    return switch (kind) {
+                        case "CAPTURE" -> (OutboxItem) new OutboxItem.CaptureDelivery(
+                                id, paymentId, Money.ofPaise(rs.getLong("fee_paise")), attempts);
+                        case "REFUND" -> new OutboxItem.RefundDelivery(
+                                id, paymentId, rs.getObject("refund_id", UUID.class), attempts);
+                        default -> throw new IllegalStateException("unknown outbox kind " + kind);
+                    };
+                })
                 .list();
     }
 

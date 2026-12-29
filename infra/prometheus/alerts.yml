@@ -40,3 +40,16 @@ groups:
         labels: {severity: info}
         annotations:
           summary: "Routing has fallen back to the configured order because Redis is unreachable."
+
+      - alert: RefundStuck
+        expr: max(paymesh_refunds_oldest_pending_age_seconds) > 600
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "A customer's refund has been waiting on its provider for over 10 minutes."
+
+      - alert: RefundsFailing
+        expr: (sum(increase(paymesh_refunds_completed_total{status="failed"}[10m])) or vector(0)) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A provider refused refunds. Customers are waiting and a person has to look."

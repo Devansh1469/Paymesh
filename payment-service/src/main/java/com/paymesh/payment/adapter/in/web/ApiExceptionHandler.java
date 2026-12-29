@@ -6,6 +6,8 @@ import com.paymesh.payment.application.RequestInProgressException;
 import com.paymesh.payment.domain.PaymentValidationException;
 import com.paymesh.payment.application.rules.RuleNotFoundException;
 import com.paymesh.payment.domain.rules.RuleValidationException;
+import com.paymesh.payment.application.RefundNotFoundException;
+import com.paymesh.payment.domain.refund.RefundNotAllowedException;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
@@ -19,7 +21,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
-/** The one place exceptions become HTTP responses (RFC 9457 problem details). */
+/**
+ * The one place exceptions become HTTP responses (RFC 9457 problem details).
+ */
 @RestControllerAdvice
 class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
@@ -52,6 +56,16 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(RuleNotFoundException.class)
     ProblemDetail onRuleNotFound(RuleNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "Not found", ex.getMessage());
+    }
+
+    @ExceptionHandler(RefundNotAllowedException.class)
+    ProblemDetail onRefundNotAllowed(RefundNotAllowedException ex) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "Refund not allowed", ex.getMessage());
+    }
+
+    @ExceptionHandler(RefundNotFoundException.class)
+    ProblemDetail onRefundNotFound(RefundNotFoundException ex) {
         return problem(HttpStatus.NOT_FOUND, "Not found", ex.getMessage());
     }
 

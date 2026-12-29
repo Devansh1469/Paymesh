@@ -1,6 +1,7 @@
 package com.paymesh.payment.adapter.out.jdbc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.paymesh.common.money.Money;
 import com.paymesh.payment.Concurrently;
@@ -10,6 +11,10 @@ import com.paymesh.payment.domain.PaymentMethod;
 import com.paymesh.payment.domain.PaymentRepository;
 import com.paymesh.payment.domain.ledger.LedgerOutboxRepository;
 import com.paymesh.payment.domain.ledger.OutboxItem;
+import com.paymesh.payment.domain.ledger.OutboxItem;
+import com.paymesh.payment.domain.refund.Refund;
+import com.paymesh.payment.domain.refund.RefundRepository;
+import org.springframework.dao.DuplicateKeyException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -98,5 +103,62 @@ class LedgerOutboxRepositoryTest extends PostgresTestSupport {
         var afterDeath = outbox.stats();
         assertThat(afterDeath.pending()).isEqualTo(before.pending());
         assertThat(afterDeath.dead()).isEqualTo(before.dead() + 1);
+    }
+
+    @Autowired
+    private RefundRepository refundRepository;
+
+    private Payment succeededPayment() {
+        Payment payment = Payment.create("m-" + UUID.randomUUID(), Money.ofRupees(10), PaymentMethod.UPI, clock)
+                .startProcessing(clock)
+                .succeed("alpha", clock);
+        payments.insert(payment);
+        return payment;
+    }
+
+    private Refund succeededRefund(Payment payment) {
+        Refund refund = Refund.create(UUID.randomUUID(), payment, "charge-ref", Money.ofPaise(500), clock);
+        refundRepository.insertPending(refund, clock.instant().plusSeconds(30));
+        refundRepository.settle(refund, refund.succeed("refund-ref", Money.ofPaise(10), clock));
+        return refund;
+    }
+
+    @Test
+    void aRefundRowIsClaimedAsARefundDeliveryAndACaptureRowAsACaptureDelivery() {
+        Payment payment = succeededPayment();
+        Refund refund = succeededRefund(payment);
+        outbox.enqueue(payment.id(), Money.ofPaise(20), clock.instant());
+        outbox.enqueueRefund(refund.id(), payment.id(), clock.instant());
+
+        List<OutboxItem> claimed = outbox.claimDue(clock.instant().plusSeconds(1), Duration.ofMinutes(5), 10_000);
+
+        assertThat(claimed).filteredOn(item -> item.paymentId().equals(payment.id())).hasSize(2);
+        assertThat(claimed).anySatisfy(item -> assertThat(item).isInstanceOfSatisfying(OutboxItem.RefundDelivery.class,
+                delivery -> assertThat(delivery.refundId()).isEqualTo(refund.id())));
+        assertThat(claimed).anySatisfy(item -> assertThat(item).isInstanceOfSatisfying(OutboxItem.CaptureDelivery.class,
+                delivery -> {
+                    if (delivery.paymentId().equals(payment.id())) {
+                        assertThat(delivery.fee()).isEqualTo(Money.ofPaise(20));
+                    }
+                }));
+    }
+
+    @Test
+    void theCaptureFeeIsReadFromTheCaptureRow() {
+        Payment payment = succeededPayment();
+        outbox.enqueue(payment.id(), Money.ofPaise(998), clock.instant());
+
+        assertThat(outbox.captureFee(payment.id())).contains(Money.ofPaise(998));
+        assertThat(outbox.captureFee(UUID.randomUUID())).isEmpty();
+    }
+
+    @Test
+    void aRefundCannotBeQueuedTwice() {
+        Payment payment = succeededPayment();
+        Refund refund = succeededRefund(payment);
+        outbox.enqueueRefund(refund.id(), payment.id(), clock.instant());
+
+        assertThatThrownBy(() -> outbox.enqueueRefund(refund.id(), payment.id(), clock.instant()))
+                .isInstanceOf(DuplicateKeyException.class);
     }
 }

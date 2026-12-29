@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class OutboxMetricsTest {
@@ -53,6 +54,16 @@ class OutboxMetricsTest {
 
         @Override
         public void markDead(long id, String error) {
+            throw new UnsupportedOperationException();
+        }
+
+                @Override
+        public void enqueueRefund(UUID refundId, UUID paymentId, Instant now) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<Money> captureFee(UUID paymentId) {
             throw new UnsupportedOperationException();
         }
     }

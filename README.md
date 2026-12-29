@@ -36,6 +36,11 @@ continuously, including for tampering that keeps the books balanced.
   and detects rewritten history with checkpointed digests, even when every entry still balances.
 - **Observable.** Prometheus metrics, a Grafana dashboard provisioned from the repository, and alert
   rules for the failures that matter.
+- **Refunds.** `POST /payments/{id}/refunds` refunds all or part of a payment, back through the provider
+  that captured it. Concurrent refunds can never add up to more than was paid (a row lock, plus a
+  constraint as a backstop). A provider that is down leaves the refund pending, and a worker retries it
+  until it succeeds. The ledger books each refund as the exact reverse of the capture, and a full
+  refund in any number of parts returns exactly the original fee.
 
 ## Architecture
 
@@ -141,6 +146,8 @@ ledger behind its own guards to check that the verifier notices.
 | [0014](docs/adr/0014-kafka-as-the-ledger-transport-with-the-outbox-kept.md) | Kafka as the ledger transport, with the outbox kept |
 | [0015](docs/adr/0015-an-independent-verifier-with-checkpointed-history.md) | An independent verifier with checkpointed history |
 | [0016](docs/adr/0016-observability-and-benchmark-method.md) | Observability and how routing is benchmarked |
+| [0017](docs/adr/0017-refunds-are-separate-events-booked-as-proportional-reversals.md) | Refunds are separate events, booked as proportional reversals |
+| [0018](docs/adr/0018-refunds-reserve-under-a-row-lock-and-never-give-up.md) |
 
 See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
 
@@ -158,7 +165,7 @@ See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
 
 - [x] **Phase 1, MVP:** ledger, idempotent payments, simulated providers with failover, outbox
 - [x] **Phase 2, core:** adaptive routing, circuit breakers, rule engine, Kafka transport, invariant verifier, metrics, dashboard, benchmark
-- [ ] **Phase 3, polish:** merchant webhooks, reconciliation against provider settlement files, refunds as reversing entries, a real PSP sandbox adapter, chaos tests
+- [ ] **Phase 3, polish:** ~~refunds~~ (done), merchant webhooks, reconciliation against provider settlement files, a real PSP sandbox adapter, chaos tests
 
 ## Tech stack
 Java 21, Spring Boot 4, PostgreSQL 16, Redis, Kafka, Resilience4j, Flyway, Micrometer, Prometheus,

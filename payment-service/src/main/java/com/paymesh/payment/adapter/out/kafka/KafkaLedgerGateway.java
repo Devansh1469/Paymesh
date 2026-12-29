@@ -2,6 +2,8 @@ package com.paymesh.payment.adapter.out.kafka;
 
 import com.paymesh.common.events.PaymentCaptured;
 import com.paymesh.common.events.PaymentCapturedCodec;
+import com.paymesh.common.events.PaymentRefunded;
+import com.paymesh.common.events.PaymentRefundedCodec;
 import com.paymesh.common.events.Topics;
 import com.paymesh.payment.domain.ledger.LedgerGateway;
 import com.paymesh.payment.domain.ledger.LedgerOutcome;
@@ -9,15 +11,16 @@ import java.time.Duration;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import org.apache.kafka.common.errors.RecordTooLargeException;
 import org.apache.kafka.common.errors.SerializationException;
 import org.springframework.kafka.core.KafkaOperations;
 
 /**
- * Publishes the capture as a PaymentCaptured event, keyed by the payment id so a payment's
- * events stay in order. "Delivered" means the broker acknowledged the write; booking it is the
- * ledger consumer's job. Only a record that can never be sent is Rejected; every other failure
- * is Unavailable, so the outbox keeps the capture and retries.
+ * Publishes each event keyed by its payment id, so one payment's events stay together. "Delivered"
+ * means the broker acknowledged the write; booking it is the ledger consumer's job. Only a record
+ * that can never be sent is Rejected; every other failure is Unavailable, so the outbox keeps the
+ * event and retries.
  */
 public final class KafkaLedgerGateway implements LedgerGateway {
 
@@ -34,15 +37,23 @@ public final class KafkaLedgerGateway implements LedgerGateway {
 
     @Override
     public LedgerOutcome recordCapture(PaymentCaptured event) {
+        return publish(Topics.PAYMENT_CAPTURED, event.paymentId().toString(), () -> PaymentCapturedCodec.encode(event));
+    }
+
+    @Override
+    public LedgerOutcome recordRefund(PaymentRefunded event) {
+        return publish(Topics.PAYMENT_REFUNDED, event.paymentId().toString(), () -> PaymentRefundedCodec.encode(event));
+    }
+
+    private LedgerOutcome publish(String topic, String key, Supplier<String> encode) {
         String payload;
         try {
-            payload = PaymentCapturedCodec.encode(event);
+            payload = encode.get();
         } catch (RuntimeException e) {
             return new LedgerOutcome.Rejected("cannot serialise the event: " + e.getMessage());
         }
         try {
-            kafka.send(Topics.PAYMENT_CAPTURED, event.paymentId().toString(), payload)
-                    .get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            kafka.send(topic, key, payload).get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
             return new LedgerOutcome.Delivered();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

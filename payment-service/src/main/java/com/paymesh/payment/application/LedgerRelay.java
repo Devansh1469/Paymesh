@@ -1,24 +1,29 @@
 package com.paymesh.payment.application;
 
 import com.paymesh.common.events.PaymentCaptured;
+import com.paymesh.common.events.PaymentRefunded;
 import com.paymesh.payment.domain.Payment;
 import com.paymesh.payment.domain.PaymentRepository;
 import com.paymesh.payment.domain.ledger.LedgerGateway;
 import com.paymesh.payment.domain.ledger.LedgerOutboxRepository;
 import com.paymesh.payment.domain.ledger.LedgerOutcome;
 import com.paymesh.payment.domain.ledger.OutboxItem;
+import com.paymesh.payment.domain.refund.Refund;
+import com.paymesh.payment.domain.refund.RefundRepository;
+import com.paymesh.payment.domain.refund.RefundStatus;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Delivers queued captures to the ledger. At-least-once: a crash after the transport accepted an
- * event but before the row was marked done just means a redelivery, which the ledger absorbs
- * through the payment's entry reference. No database transaction is held during delivery.
+ * Delivers queued captures and refunds to the ledger. At-least-once: a crash after the transport
+ * accepted an event but before the row was marked done just means a redelivery, which the ledger
+ * absorbs through the entry's reference. No database transaction is held during delivery.
  */
 @Component
 public class LedgerRelay {
@@ -27,6 +32,7 @@ public class LedgerRelay {
 
     private final LedgerOutboxRepository outbox;
     private final PaymentRepository payments;
+    private final RefundRepository refunds;
     private final LedgerGateway ledger;
     private final RelaySettings settings;
     private final Clock clock;
@@ -34,11 +40,13 @@ public class LedgerRelay {
     public LedgerRelay(
             LedgerOutboxRepository outbox,
             PaymentRepository payments,
+            RefundRepository refunds,
             LedgerGateway ledger,
             RelaySettings settings,
             Clock clock) {
         this.outbox = outbox;
         this.payments = payments;
+        this.refunds = refunds;
         this.ledger = ledger;
         this.settings = settings;
         this.clock = clock;
@@ -71,12 +79,12 @@ public class LedgerRelay {
         switch (outcome) {
             case LedgerOutcome.Delivered delivered -> outbox.markDone(item.id(), now);
             case LedgerOutcome.Rejected rejected -> {
-                log.error("capture for payment {} can never be delivered: {}", item.paymentId(), rejected.reason());
+                log.error("{} for payment {} can never be delivered: {}", describe(item), item.paymentId(), rejected.reason());
                 outbox.markDead(item.id(), rejected.reason());
             }
             case LedgerOutcome.Unavailable unavailable -> {
-                log.warn("ledger transport unavailable for payment {} (attempt {}): {}",
-                        item.paymentId(), item.attempts(), unavailable.reason());
+                log.warn("ledger transport unavailable for {} of payment {} (attempt {}): {}",
+                        describe(item), item.paymentId(), item.attempts(), unavailable.reason());
                 outbox.reschedule(item.id(), now.plus(backoff(item.attempts())), unavailable.reason());
             }
         }
@@ -84,17 +92,26 @@ public class LedgerRelay {
     }
 
     private LedgerOutcome attempt(OutboxItem item) {
-        PaymentCaptured event;
+        Supplier<LedgerOutcome> delivery;
         try {
-            event = eventFor(item);
+            delivery = switch (item) {
+                case OutboxItem.CaptureDelivery capture -> {
+                    PaymentCaptured event = captureEvent(capture);
+                    yield () -> ledger.recordCapture(event);
+                }
+                case OutboxItem.RefundDelivery refund -> {
+                    PaymentRefunded event = refundEvent(refund);
+                    yield () -> ledger.recordRefund(event);
+                }
+            };
         } catch (IllegalArgumentException e) {
             // The stored amounts do not make a valid event, and no retry can change that.
-            return new LedgerOutcome.Rejected("invalid capture: " + e.getMessage());
+            return new LedgerOutcome.Rejected("invalid " + describe(item) + ": " + e.getMessage());
         } catch (RuntimeException e) {
             return unexpected(item, e);
         }
         try {
-            return ledger.recordCapture(event);
+            return delivery.get();
         } catch (RuntimeException e) {
             // One bad item must not strand the rest of the batch; it is retried like an outage.
             return unexpected(item, e);
@@ -102,12 +119,12 @@ public class LedgerRelay {
     }
 
     private LedgerOutcome unexpected(OutboxItem item, RuntimeException e) {
-        log.error("unexpected failure delivering capture for payment {}", item.paymentId(), e);
+        log.error("unexpected failure delivering {} for payment {}", describe(item), item.paymentId(), e);
         return new LedgerOutcome.Unavailable("unexpected error: " + e.getClass().getSimpleName());
     }
 
     /** The same payment always yields the same event, so every retry sends identical bytes. */
-    private PaymentCaptured eventFor(OutboxItem item) {
+    private PaymentCaptured captureEvent(OutboxItem.CaptureDelivery item) {
         Payment payment = payments.findById(item.paymentId())
                 .orElseThrow(() -> new IllegalStateException("outbox row without a payment: " + item.paymentId()));
         return PaymentCaptured.of(
@@ -117,6 +134,27 @@ public class LedgerRelay {
                 payment.amount().paise(),
                 item.fee().paise(),
                 payment.updatedAt());
+    }
+
+    /** The same refund always yields the same event: its fields are fixed when it succeeds and never change. */
+    private PaymentRefunded refundEvent(OutboxItem.RefundDelivery item) {
+        Refund refund = refunds.findById(item.refundId())
+                .orElseThrow(() -> new IllegalStateException("outbox row without a refund: " + item.refundId()));
+        if (refund.status() != RefundStatus.SUCCEEDED) {
+            throw new IllegalStateException("outbox row for refund " + refund.id() + ", which is " + refund.status());
+        }
+        return PaymentRefunded.of(
+                refund.id(),
+                refund.paymentId(),
+                refund.merchantId(),
+                refund.provider(),
+                refund.amount().paise(),
+                refund.feeRefund().paise(),
+                refund.updatedAt());
+    }
+
+    private static String describe(OutboxItem item) {
+        return item instanceof OutboxItem.CaptureDelivery ? "capture" : "refund";
     }
 
     private Duration backoff(int attempts) {
