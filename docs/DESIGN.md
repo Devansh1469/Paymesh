@@ -59,6 +59,12 @@ See `docs/adr/`.
 | Duplicate event (relay retry, redelivery) | Booked once: the ledger's entry reference absorbs it |
 | Poison event (unparseable, invalid, conflicting) | Dead-letter topic immediately; the partition keeps moving |
 | Ledger database is down | Consumer retries with backoff for up to 5 minutes, then dead-letters the event |
+| Provider is down when a refund is requested | Refund is accepted as PENDING (HTTP 202) and keeps its share reserved; a worker retries with backoff until the provider answers |
+| Provider refuses a refund for good | Refund is FAILED with the reason, and releases its share |
+| Concurrent refunds of one payment | Serialised by a row lock on the payment, so the total never exceeds it; a constraint trigger is the backstop |
+| Duplicate refund request | Original refund returned (HTTP 200); the provider is not called again |
+| A worker crashes after the provider refunded | The refund id is the provider's reference, so the retry is a repeat of an idempotent call |
+| Refund event arrives at the ledger before its capture | Booking is additive, so the final balances are identical (briefly negative) |
 
 ## 9. Observability
 Metrics are scraped by Prometheus and shown on a provisioned Grafana dashboard. The signals that
@@ -88,3 +94,5 @@ A gauge that cannot read its source reports NaN, never zero. Distributed tracing
 - - Dead letters (the dead-letter topic and DEAD outbox rows) have no automated replay. To inspect:
   `docker exec paymesh-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic payments.captured.v1.dlt --from-beginning --timeout-ms 10000`.
   After fixing the cause, publish the payloads back to `payments.captured.v1`; the ledger absorbs any that were already booked.
+  - A pending refund cannot be cancelled. It is retried until the provider answers. A cancel operation and its
+  reconciliation are future work.

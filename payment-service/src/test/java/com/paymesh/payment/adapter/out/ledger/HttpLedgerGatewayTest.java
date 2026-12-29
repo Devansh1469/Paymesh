@@ -9,6 +9,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 
 import com.paymesh.common.events.PaymentCaptured;
+import com.paymesh.common.events.PaymentRefunded;
 import com.paymesh.payment.domain.ledger.LedgerOutcome;
 import java.io.IOException;
 import java.time.Instant;
@@ -85,5 +86,40 @@ class HttpLedgerGatewayTest {
         server.expect(requestTo(BASE + "/captures")).andRespond(withException(new IOException("connect timed out")));
 
         assertThat(gateway.recordCapture(event)).isInstanceOf(LedgerOutcome.Unavailable.class);
+    }
+
+        private final PaymentRefunded refund = PaymentRefunded.of(
+            UUID.randomUUID(), UUID.randomUUID(), "merchant-1", "alpha", 10_000, 200, Instant.parse("2026-01-02T10:00:00Z"));
+
+    private LedgerOutcome refundRespondingWith(HttpStatus status) {
+        server.expect(requestTo(BASE + "/refunds")).andRespond(withStatus(status));
+        return gateway.recordRefund(refund);
+    }
+
+    @Test
+    void postsARefundToTheRefundsEndpoint() {
+        server.expect(requestTo(BASE + "/refunds"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.refundId").value(refund.refundId().toString()))
+                .andExpect(jsonPath("$.paymentId").value(refund.paymentId().toString()))
+                .andExpect(jsonPath("$.refundPaise").value(10_000))
+                .andExpect(jsonPath("$.feeRefundPaise").value(200))
+                .andRespond(withStatus(HttpStatus.CREATED));
+
+        assertThat(gateway.recordRefund(refund)).isInstanceOf(LedgerOutcome.Delivered.class);
+        server.verify();
+    }
+
+    @Test
+    void aRepeatedRefundCountsAsDeliveredAndAConflictIsRejectedForGood() {
+        assertThat(refundRespondingWith(HttpStatus.OK)).isInstanceOf(LedgerOutcome.Delivered.class);
+        server.reset();
+        assertThat(refundRespondingWith(HttpStatus.CONFLICT)).isInstanceOf(LedgerOutcome.Rejected.class);
+    }
+
+    @Test
+    void aServerErrorOnARefundIsUnavailable() {
+        assertThat(refundRespondingWith(HttpStatus.SERVICE_UNAVAILABLE)).isInstanceOf(LedgerOutcome.Unavailable.class);
     }
 }

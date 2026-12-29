@@ -26,9 +26,13 @@ public final class ScriptedProvider implements PaymentProvider {
         return new ScriptedProvider(name, () -> outcome);
     }
 
-    /** Scripts what every refund answers. Returns the provider, so it chains. */
+    /** Scripts what every refund answers. Can be called again mid-test to change it. Returns the provider, so it chains. */
     public ScriptedProvider refundingWith(RefundOutcome outcome) {
-        this.refundBehaviour = () -> outcome;
+        return refundingBy(() -> outcome);
+    }
+
+    public ScriptedProvider refundingBy(Supplier<RefundOutcome> behaviour) {
+        this.refundBehaviour = behaviour;
         return this;
     }
 

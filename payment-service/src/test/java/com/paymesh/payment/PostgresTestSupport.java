@@ -5,9 +5,16 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
-// The relay's timer is off so tests call it explicitly and stay deterministic, and topic creation
-// is off because these tests have no broker (the Kafka gateway has its own test with a real one).
-@SpringBootTest(properties = {"paymesh.ledger.relay.enabled=false", "spring.kafka.admin.auto-create=false"})
+// Timers are off so tests call the relay and the refund worker explicitly and stay deterministic. The
+// refund batch is large so refunds left pending by other tests cannot crowd out this test's own. Topic
+// creation is off because these tests have no broker (the Kafka gateway has its own test with a real one).
+@SpringBootTest(properties = {
+    "paymesh.ledger.relay.enabled=false",
+    "paymesh.ledger.relay.batch-size=500",
+    "paymesh.refunds.worker.enabled=false",
+    "paymesh.refunds.worker.batch-size=500",
+    "spring.kafka.admin.auto-create=false"
+})
 public abstract class PostgresTestSupport {
 
     // One container for the whole test JVM; same major version as infra/docker-compose.yml.

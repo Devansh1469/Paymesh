@@ -14,6 +14,9 @@ import com.paymesh.payment.domain.Payment;
 import com.paymesh.payment.domain.PaymentMethod;
 import com.paymesh.payment.domain.ledger.LedgerOutcome;
 import com.paymesh.payment.domain.provider.ChargeOutcome;
+import com.paymesh.common.events.PaymentRefunded;
+import com.paymesh.payment.domain.provider.RefundOutcome;
+import com.paymesh.payment.domain.refund.Refund;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -26,8 +29,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** The relay is driven by hand (its timer is off in tests), with time passed in explicitly. */
-@Import({StubProviders.class, StubLedger.class})
+/**
+ * The relay is driven by hand (its timer is off in tests), with time passed in
+ * explicitly.
+ */
+@Import({ StubProviders.class, StubLedger.class })
 class LedgerRelayTest extends PostgresTestSupport {
 
     @Autowired
@@ -45,6 +51,9 @@ class LedgerRelayTest extends PostgresTestSupport {
     @Autowired
     private JdbcClient jdbc;
 
+    @Autowired
+    private RefundService refundService;
+
     private final String merchant = "m-" + UUID.randomUUID();
 
     @BeforeEach
@@ -57,17 +66,40 @@ class LedgerRelayTest extends PostgresTestSupport {
         ledger.setOutage(false); // the gateway is shared by every test in this context
     }
 
+        /**
+     * The database is shared by every test class, and the relay claims every due row in it, oldest first.
+     * Other tests leave rows leased or backed off for minutes, and tests here move the clock forward by an
+     * hour, so those leftovers would come due and crowd this test's own row out of the batch. Draining at a
+     * time far ahead delivers every one of them now, so nothing is left to come due later.
+     */
+    @BeforeEach
+    void drainWhatOtherTestsLeftBehind() {
+        Instant farAhead = Instant.now().plus(Duration.ofDays(2));
+        while (relay.runOnce(farAhead) > 0) {
+            // The default gateway answers Delivered, so each leftover row is delivered and marked done.
+            // A row that cannot be delivered is rescheduled beyond farAhead, so the loop always ends.
+        }
+    }
+
+    private Refund refundOf(Payment payment, long paise) {
+        selector.use(ScriptedProvider.returning("alpha", new ChargeOutcome.Approved("a-ref"))
+                .refundingWith(new RefundOutcome.Refunded("refund-ref")));
+        return refundService
+                .create(new RefundCommand("rk-" + UUID.randomUUID(), payment.id(), merchant, Money.ofPaise(paise)))
+                .refund();
+    }
+
     private Payment pay() {
         return payments.create(new CreatePaymentCommand(
-                        "key-" + UUID.randomUUID(), merchant, Money.ofRupees(499), PaymentMethod.UPI))
+                "key-" + UUID.randomUUID(), merchant, Money.ofRupees(499), PaymentMethod.UPI))
                 .view()
                 .payment();
     }
 
     private Map<String, Object> outboxRow(UUID paymentId) {
         return jdbc.sql("""
-                        SELECT status, attempts, last_error, fee_paise FROM ledger_outbox WHERE payment_id = :id
-                        """)
+                SELECT status, attempts, last_error, fee_paise FROM ledger_outbox WHERE payment_id = :id
+                """)
                 .param("id", paymentId)
                 .query()
                 .singleRow();
@@ -170,7 +202,8 @@ class LedgerRelayTest extends PostgresTestSupport {
 
         relay.runOnce(t0);
 
-        // One probe found out about the outage; the rest of the batch was not attempted.
+        // One probe found out about the outage; the rest of the batch was not
+        // attempted.
         assertThat(ledger.totalReceived() - callsBefore).isEqualTo(1);
         for (Payment payment : mine) {
             assertThat(outboxRow(payment.id())).containsEntry("status", "PENDING");
@@ -188,7 +221,8 @@ class LedgerRelayTest extends PostgresTestSupport {
     @Test
     void storedAmountsThatDoNotMakeAValidEventAreDeadLetteredAtOnce() {
         Payment payment = pay();
-        // A corrupted row: the fee exceeds the payment. No retry can make that a valid capture.
+        // A corrupted row: the fee exceeds the payment. No retry can make that a valid
+        // capture.
         jdbc.sql("UPDATE ledger_outbox SET fee_paise = 999999999 WHERE payment_id = :id")
                 .param("id", payment.id())
                 .update();
@@ -198,5 +232,53 @@ class LedgerRelayTest extends PostgresTestSupport {
         assertThat(outboxRow(payment.id())).containsEntry("status", "DEAD");
         assertThat((String) outboxRow(payment.id()).get("last_error")).contains("invalid capture");
         assertThat(ledger.receivedFor(payment.id())).isEmpty();
+    }
+
+    @Test
+    void deliversARefundEventOnceItsRefundHasSucceeded() {
+        Payment payment = pay();
+        Refund refund = refundOf(payment, 10_000);
+
+        relay.runOnce();
+        relay.runOnce();
+
+        assertThat(ledger.refundsReceivedFor(payment.id())).singleElement().satisfies(event -> {
+            assertThat(event.eventId()).isEqualTo(PaymentRefunded.eventIdFor(refund.id()));
+            assertThat(event.refundId()).isEqualTo(refund.id());
+            assertThat(event.merchantId()).isEqualTo(merchant);
+            assertThat(event.provider()).isEqualTo("alpha");
+            assertThat(event.refundPaise()).isEqualTo(10_000);
+            assertThat(event.feeRefundPaise()).isEqualTo(200);
+            assertThat(event.occurredAt()).isEqualTo(refund.updatedAt());
+        });
+        assertThat(jdbc.sql("SELECT status FROM ledger_outbox WHERE refund_id = :id").param("id", refund.id())
+                .query(String.class).single())
+                .isEqualTo("DONE");
+    }
+
+    @Test
+    void aRefundEventIsIdenticalOnEveryRetry() {
+        Payment payment = pay();
+        Refund refund = refundOf(payment, 10_000);
+        ledger.scriptRefund(refund.id(), new LedgerOutcome.Unavailable("timeout"));
+        Instant t0 = Instant.now();
+
+        relay.runOnce(t0);
+        relay.runOnce(t0.plus(Duration.ofHours(1)));
+
+        List<PaymentRefunded> sent = ledger.refundsReceivedFor(payment.id());
+        assertThat(sent).hasSize(2);
+        assertThat(sent.get(0)).isEqualTo(sent.get(1));
+    }
+
+    @Test
+    void capturesAndRefundsOfOnePaymentAreBothDelivered() {
+        Payment payment = pay();
+        refundOf(payment, 10_000);
+
+        relay.runOnce();
+
+        assertThat(ledger.receivedFor(payment.id())).hasSize(1);
+        assertThat(ledger.refundsReceivedFor(payment.id())).hasSize(1);
     }
 }

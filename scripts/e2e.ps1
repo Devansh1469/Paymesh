@@ -21,7 +21,8 @@ param(
     [switch]$IncludeRedisOutage,
     [switch]$IncludeRules,
     [switch]$IncludeKafka,
-    [switch]$IncludeVerifier
+    [switch]$IncludeVerifier,
+    [switch]$IncludeRefunds
 )
 
 $ErrorActionPreference = "Stop"
@@ -227,6 +228,42 @@ try {
         foreach ($check in @($report.Json.checks | Where-Object { $_.status -ne "PASS" })) {
             Write-Host "  $($check.check): $($check.status) - $($check.detail)" -ForegroundColor Red
         }
+    }
+
+    if ($IncludeRefunds) {
+        Write-Host "`n== 11. Refunds: partial, over-refund, a provider outage, and exactly-once booking ==" -ForegroundColor Cyan
+        foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
+        $refundMerchant = "e2e-refund-$run"
+        $headers = @{ "Idempotency-Key" = "e2e-$run-pay-refundable" }
+        $paid = Invoke-Api POST "$PaymentUrl/payments" @{ merchantId = $refundMerchant; amountPaise = 20000; method = "UPI" } $headers
+        Assert-That ($paid.Json.status -eq "SUCCEEDED") "a payment of Rs 200 succeeded (provider: $($paid.Json.provider))"
+        $paymentId = $paid.Json.id
+        $provider = $paid.Json.provider
+        $refundUrl = "$PaymentUrl/payments/$paymentId/refunds"
+
+        $first = Invoke-Api POST $refundUrl @{ merchantId = $refundMerchant; amountPaise = 5000 } @{ "Idempotency-Key" = "e2e-$run-r1" }
+        Assert-That ($first.Status -eq 201 -and $first.Json.status -eq "SUCCEEDED") "a partial refund of Rs 50 succeeded"
+        Assert-That ($first.Json.feeRefundPaise -eq 100) "it returned its share of the platform fee (100 of 400 paise)"
+
+        $replay = Invoke-Api POST $refundUrl @{ merchantId = $refundMerchant; amountPaise = 5000 } @{ "Idempotency-Key" = "e2e-$run-r1" }
+        Assert-That ($replay.Status -eq 200 -and $replay.Json.id -eq $first.Json.id) "repeating the request returns the same refund"
+
+        $tooMuch = Invoke-Api POST $refundUrl @{ merchantId = $refundMerchant; amountPaise = 16000 } @{ "Idempotency-Key" = "e2e-$run-r2" }
+        Assert-That ($tooMuch.Status -eq 422) "refunding more than is left is refused (HTTP 422)"
+
+        Set-Psp $provider "DOWN"
+        $pending = Invoke-Api POST $refundUrl @{ merchantId = $refundMerchant; amountPaise = 5000 } @{ "Idempotency-Key" = "e2e-$run-r3" }
+        Assert-That ($pending.Status -eq 202 -and $pending.Json.status -eq "PENDING") "with $provider down the refund is accepted as PENDING (HTTP 202)"
+        $reserved = Invoke-Api POST $refundUrl @{ merchantId = $refundMerchant; amountPaise = 10001 } @{ "Idempotency-Key" = "e2e-$run-r4" }
+        Assert-That ($reserved.Status -eq 422) "the pending refund still holds its share: 10001 of the 10000 left is refused"
+
+        Set-Psp $provider "UP"
+        $settled = Wait-Until { (Invoke-Api GET "$PaymentUrl/refunds/$($pending.Json.id)").Json.status -eq "SUCCEEDED" } 120
+        Assert-That $settled "the pending refund succeeded on its own once $provider came back"
+
+        # 20000 gross, fee 400: the merchant was owed 19600. Two refunds of 5000 each return 4900 (and 100 of fee).
+        $booked = Wait-Until { (Get-Balance $refundMerchant "MERCHANT") -eq 9800 } 90
+        Assert-That $booked "the ledger booked both refunds exactly once: the merchant is owed 9800 paise"
     }
 }
 finally {
