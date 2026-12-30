@@ -366,7 +366,10 @@ class RefundServiceTest extends PostgresTestSupport {
         assertThat(down.refundCalls()).isEqualTo(3); // two first attempts, then one probe: not a call per refund
         assertThat(stored(downFirst).status()).isEqualTo(RefundStatus.PENDING);
         assertThat(stored(downSecond).status()).isEqualTo(RefundStatus.PENDING);
-        assertThat(lastError(downSecond)).isEqualTo("skipped: provider unavailable");
+        assertThat(List.of(lastError(downFirst), lastError(downSecond)))
+        .containsExactlyInAnyOrder(
+                "HTTP 503",
+                "skipped: provider unavailable");
         assertThat(stored(healthyOne).status()).isEqualTo(RefundStatus.SUCCEEDED);
     }
 
