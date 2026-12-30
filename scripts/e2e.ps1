@@ -198,7 +198,35 @@ try {
     if ($IncludeKafka) {
         Write-Host "`n== 10. Kafka is down: the payment succeeds and its capture waits in the outbox ==" -ForegroundColor Cyan
         foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
-        $before = Get-Balance $merchant "MERCHANT"
+            # Wait until every earlier scenario has been booked before taking
+        # the Kafka-outage baseline. Ledger posting is asynchronous.
+
+        $expectedBeforeKafka = [long]$expectedMerchant
+
+        if ($IncludeLedgerOutage) {
+            $expectedBeforeKafka += 9800
+        }
+
+        if ($IncludeRedisOutage) {
+            $expectedBeforeKafka += 9800
+        }
+
+        if ($IncludeRules) {
+            $expectedBeforeKafka += 9800
+        }
+
+        $baselineSettled = Wait-Until {
+            (Get-Balance $merchant "MERCHANT") -eq $expectedBeforeKafka
+        } 120
+
+        Assert-That $baselineSettled `
+            "all earlier captures are booked before the Kafka outage"
+
+        if (-not $baselineSettled) {
+            throw "ledger did not catch up before the Kafka outage test"
+        }
+
+    $before = Get-Balance $merchant "MERCHANT"
         docker compose -f $composeFile stop kafka | Out-Null
         $p7 = New-Payment "e2e-$run-7" 20000   # fee 400, so the merchant is owed 19600
         Assert-That ($p7.Status -eq 201 -and $p7.Json.status -eq "SUCCEEDED") "payment succeeded while Kafka was down"
