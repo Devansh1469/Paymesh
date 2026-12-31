@@ -13,6 +13,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
     "paymesh.ledger.relay.batch-size=500",
     "paymesh.refunds.worker.enabled=false",
     "paymesh.refunds.worker.batch-size=500",
+    "paymesh.webhooks.allow-private-addresses=true",
+    "paymesh.webhooks.allow-insecure-http=true",
     "spring.kafka.admin.auto-create=false"
 })
 public abstract class PostgresTestSupport {
