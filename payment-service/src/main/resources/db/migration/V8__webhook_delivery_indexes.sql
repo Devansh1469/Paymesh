@@ -1,0 +1,2 @@
+-- The queue gauges count dead deliveries every few seconds. Pending ones are already covered by the due index.
+CREATE INDEX webhook_deliveries_dead_idx ON webhook_deliveries (id) WHERE status = 'DEAD';

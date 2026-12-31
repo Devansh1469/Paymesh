@@ -41,6 +41,10 @@ continuously, including for tampering that keeps the books balanced.
   constraint as a backstop). A provider that is down leaves the refund pending, and a worker retries it
   until it succeeds. The ledger books each refund as the exact reverse of the capture, and a full
   refund in any number of parts returns exactly the original fee.
+- **Webhooks.** Merchants register endpoints and receive signed events for payment and refund outcomes: recorded
+  in the same transaction as the outcome, sent in order per payment, retried for 24 hours, replayable, and
+  verifiable with a few lines of code ([docs/WEBHOOKS.md](docs/WEBHOOKS.md)). Signing secrets are encrypted at
+  rest and rotate with an overlap, and merchant URLs are checked so they cannot be used to reach our own network.
 
 ## Architecture
 
@@ -147,7 +151,9 @@ ledger behind its own guards to check that the verifier notices.
 | [0015](docs/adr/0015-an-independent-verifier-with-checkpointed-history.md) | An independent verifier with checkpointed history |
 | [0016](docs/adr/0016-observability-and-benchmark-method.md) | Observability and how routing is benchmarked |
 | [0017](docs/adr/0017-refunds-are-separate-events-booked-as-proportional-reversals.md) | Refunds are separate events, booked as proportional reversals |
-| [0018](docs/adr/0018-refunds-reserve-under-a-row-lock-and-never-give-up.md) |
+| [0018](docs/adr/0018-refunds-reserve-under-a-row-lock-and-never-give-up.md) | Refunds reserve under a row lock, and are never given up on |
+| [0019](docs/adr/0019-webhook-events-are-recorded-with-the-outcome-and-signed.md) | Webhook events are recorded with the outcome, signed, and sent only to safe URLs |
+ [0020](docs/adr/0020-webhook-delivery-is-ordered-per-payment-and-at-least-once.md) | Webhook delivery is ordered per payment, at least once, and persistent |
 
 See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
 
@@ -165,7 +171,7 @@ See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
 
 - [x] **Phase 1, MVP:** ledger, idempotent payments, simulated providers with failover, outbox
 - [x] **Phase 2, core:** adaptive routing, circuit breakers, rule engine, Kafka transport, invariant verifier, metrics, dashboard, benchmark
-- [ ] **Phase 3, polish:** ~~refunds~~ (done), merchant webhooks, reconciliation against provider settlement files, a real PSP sandbox adapter, chaos tests
+- [ ] **Phase 3, polish:** ~~refunds~~ (done), ~~merchant webhooks~~ (done), reconciliation against provider settlement files, a real PSP sandbox adapter, chaos tests
 
 ## Tech stack
 Java 21, Spring Boot 4, PostgreSQL 16, Redis, Kafka, Resilience4j, Flyway, Micrometer, Prometheus,

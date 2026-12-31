@@ -65,6 +65,12 @@ See `docs/adr/`.
 | Duplicate refund request | Original refund returned (HTTP 200); the provider is not called again |
 | A worker crashes after the provider refunded | The refund id is the provider's reference, so the retry is a repeat of an idempotent call |
 | Refund event arrives at the ledger before its capture | Booking is additive, so the final balances are identical (briefly negative) |
+| A merchant's server is down | Events wait and are retried with backoff for up to 24 hours, in order per payment; the merchant then receives all of them |
+| A merchant's server is down for longer than 24 hours | The delivery gives up (DEAD), the payment's later events are released, and the merchant can replay |
+| A delivery is sent twice (a crash after the merchant answered) | The merchant recognises the event id and acknowledges it without processing it again |
+| A merchant cannot verify a signature | It answers 401 and Paymesh keeps retrying, so fixing the secret delivers the event |
+| A merchant registers a URL that points inside our network | Refused at registration, and refused again just before every attempt |
+| A merchant's server redirects | The redirect is not followed and counts as a failure |
 
 ## 9. Observability
 Metrics are scraped by Prometheus and shown on a provisioned Grafana dashboard. The signals that
@@ -91,8 +97,11 @@ A gauge that cannot read its source reports NaN, never zero. Distributed tracing
 - A provider timeout can hide a successful charge. Per-attempt references make the provider
   side safe to retry; reconciliation will detect the rest.
 - Overdraft prevention is not implemented; it needs per-account serialisation.
-- - Dead letters (the dead-letter topic and DEAD outbox rows) have no automated replay. To inspect:
+- Dead letters (the dead-letter topic and DEAD outbox rows) have no automated replay. To inspect:
   `docker exec paymesh-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic payments.captured.v1.dlt --from-beginning --timeout-ms 10000`.
   After fixing the cause, publish the payloads back to `payments.captured.v1`; the ledger absorbs any that were already booked.
-  - A pending refund cannot be cancelled. It is retried until the provider answers. A cancel operation and its
+- A pending refund cannot be cancelled. It is retried until the provider answers. A cancel operation and its
   reconciliation are future work.
+- There is no authentication: `merchantId` is asserted, not proven (ADR-0019). Webhooks make this more serious, because
+  a registered endpoint receives that merchant's data.
+- DNS can change between a webhook URL check and the connection; production must also restrict network egress.

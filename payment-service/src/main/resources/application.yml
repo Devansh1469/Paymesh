@@ -121,4 +121,18 @@ paymesh:
     # How long the previous secret keeps signing after a rotation.
     default-secret-overlap: 24h
     max-endpoints-per-merchant: 10
+    delivery:
+      enabled: true
+      poll-interval-millis: 1000
+      # Longer than the slowest a batch can take: batch-size / per-endpoint-concurrency rounds of request-timeout.
+      lease: 90s
+      batch-size: 25
+      per-endpoint-concurrency: 5
+      connect-timeout: 3s
+      request-timeout: 10s
+      # Retries double from the base, up to the maximum, with +-20% jitter.
+      base-backoff: 5s
+      max-backoff: 1h
+      # After this long without a success a delivery is dead-lettered, and the payment's next event is released.
+      give-up-after: 24h
     
