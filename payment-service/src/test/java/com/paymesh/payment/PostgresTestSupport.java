@@ -15,6 +15,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
     "paymesh.refunds.worker.batch-size=500",
     "paymesh.webhooks.allow-private-addresses=true",
     "paymesh.webhooks.allow-insecure-http=true",
+    // The delivery worker is run by hand. A big batch and a small per-endpoint cap keep tests deterministic:
+    // leftovers from other tests cannot crowd a test's own deliveries out, and the cap is easy to observe.
+    "paymesh.webhooks.delivery.enabled=false",
+    "paymesh.webhooks.delivery.batch-size=500",
+    "paymesh.webhooks.delivery.per-endpoint-concurrency=3",
     "spring.kafka.admin.auto-create=false"
 })
 public abstract class PostgresTestSupport {

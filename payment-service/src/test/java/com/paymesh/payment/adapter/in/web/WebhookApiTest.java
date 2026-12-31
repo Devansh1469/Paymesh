@@ -14,6 +14,9 @@ import com.paymesh.payment.ScriptedProvider;
 import com.paymesh.payment.StubProviders;
 import com.paymesh.payment.SwitchableProviderSelector;
 import com.paymesh.payment.domain.provider.ChargeOutcome;
+import com.paymesh.payment.StubWebhooks;
+import com.paymesh.payment.ScriptedWebhookSender;
+import com.paymesh.payment.application.webhook.WebhookDispatcher;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,7 +27,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
-@Import(StubProviders.class)
+@Import({StubProviders.class, StubWebhooks.class})
 class WebhookApiTest extends PostgresTestSupport {
 
     @Autowired
@@ -181,5 +184,59 @@ class WebhookApiTest extends PostgresTestSupport {
 
         mvc.perform(get("/webhooks/deliveries").param("merchantId", "someone-else"))
                 .andExpect(jsonPath("$", hasSize(0)));
+    }
+
+        @Autowired
+    private WebhookDispatcher dispatcher;
+
+    @Autowired
+    private ScriptedWebhookSender sender;
+
+    private String payAndDeliver() throws Exception {
+        mvc.perform(post("/payments").header("Idempotency-Key", "pay-" + UUID.randomUUID()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"merchantId\":\"%s\",\"amountPaise\":1000,\"method\":\"UPI\"}".formatted(merchant)))
+                .andExpect(status().isCreated());
+        sender.reset();
+        dispatcher.runOnce();
+        String list = mvc.perform(get("/webhooks/deliveries").param("merchantId", merchant).param("status", "DELIVERED"))
+                .andReturn().getResponse().getContentAsString();
+        return String.valueOf((Integer) JsonPath.read(list, "$[0].id"));
+    }
+
+    @Test
+    void replayingADeliveredEventQueuesItAgain() throws Exception {
+        createEndpoint("http://127.0.0.1:9/hook");
+        String id = payAndDeliver();
+
+        mvc.perform(post("/webhooks/deliveries/{id}/replay", id).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"merchantId\":\"%s\"}".formatted(merchant)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.eventType").value("payment.succeeded"));
+    }
+
+    @Test
+    void replayingTwiceWhileOneIsWaitingIsAConflict() throws Exception {
+        createEndpoint("http://127.0.0.1:9/hook");
+        String id = payAndDeliver();
+        String scope = "{\"merchantId\":\"%s\"}".formatted(merchant);
+        mvc.perform(post("/webhooks/deliveries/{id}/replay", id).contentType(MediaType.APPLICATION_JSON).content(scope))
+                .andExpect(status().isCreated());
+
+        mvc.perform(post("/webhooks/deliveries/{id}/replay", id).contentType(MediaType.APPLICATION_JSON).content(scope))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void anotherMerchantOrAnUnknownDeliveryIsNotFound() throws Exception {
+        createEndpoint("http://127.0.0.1:9/hook");
+        String id = payAndDeliver();
+
+        mvc.perform(post("/webhooks/deliveries/{id}/replay", id).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"merchantId\":\"someone-else\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/webhooks/deliveries/{id}/replay", 999_999_999).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"merchantId\":\"%s\"}".formatted(merchant)))
+                .andExpect(status().isNotFound());
     }
 }

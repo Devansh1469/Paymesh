@@ -111,6 +111,7 @@ class MerchantNotifierTest extends PostgresTestSupport {
         assertThat((String) JsonPath.read(payload, "$.data.status")).isEqualTo("SUCCEEDED");
         assertThat((Integer) JsonPath.read(payload, "$.data.amountPaise")).isEqualTo(49_900);
         assertThat((String) JsonPath.read(payload, "$.data.merchantId")).isEqualTo(merchant);
+        assertThat(payload).startsWith("{\"id\":\"").contains("\"type\":\"payment.succeeded\"");
     }
 
     @Test

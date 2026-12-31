@@ -22,7 +22,8 @@ param(
     [switch]$IncludeRules,
     [switch]$IncludeKafka,
     [switch]$IncludeVerifier,
-    [switch]$IncludeRefunds
+    [switch]$IncludeRefunds,
+    [switch]$IncludeWebhooks
 )
 
 $ErrorActionPreference = "Stop"
@@ -103,7 +104,7 @@ try {
     }
     if ($script:failures -gt 0) { throw "stack is not up; start it before running this script" }
 
-        Write-Host "`n== 2. Make the simulator deterministic and take baselines ==" -ForegroundColor Cyan
+    Write-Host "`n== 2. Make the simulator deterministic and take baselines ==" -ForegroundColor Cyan
     $pspNames = @("alpha", "bravo", "charlie")
     foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
     $clearingBefore = @{}
@@ -198,35 +199,18 @@ try {
     if ($IncludeKafka) {
         Write-Host "`n== 10. Kafka is down: the payment succeeds and its capture waits in the outbox ==" -ForegroundColor Cyan
         foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
-            # Wait until every earlier scenario has been booked before taking
+        # Wait until every earlier scenario has been booked before taking
         # the Kafka-outage baseline. Ledger posting is asynchronous.
-
         $expectedBeforeKafka = [long]$expectedMerchant
-
-        if ($IncludeLedgerOutage) {
-            $expectedBeforeKafka += 9800
-        }
-
-        if ($IncludeRedisOutage) {
-            $expectedBeforeKafka += 9800
-        }
-
-        if ($IncludeRules) {
-            $expectedBeforeKafka += 9800
-        }
-
+        if ($IncludeLedgerOutage) { $expectedBeforeKafka += 9800 }
+        if ($IncludeRedisOutage) { $expectedBeforeKafka += 9800 }
+        if ($IncludeRules) { $expectedBeforeKafka += 9800 }
         $baselineSettled = Wait-Until {
             (Get-Balance $merchant "MERCHANT") -eq $expectedBeforeKafka
         } 120
-
-        Assert-That $baselineSettled `
-            "all earlier captures are booked before the Kafka outage"
-
-        if (-not $baselineSettled) {
-            throw "ledger did not catch up before the Kafka outage test"
-        }
-
-    $before = Get-Balance $merchant "MERCHANT"
+        Assert-That $baselineSettled "all earlier captures are booked before the Kafka outage"
+        if (-not $baselineSettled) { throw "ledger did not catch up before the Kafka outage test" }
+        $before = Get-Balance $merchant "MERCHANT"
         docker compose -f $composeFile stop kafka | Out-Null
         $p7 = New-Payment "e2e-$run-7" 20000   # fee 400, so the merchant is owed 19600
         Assert-That ($p7.Status -eq 201 -and $p7.Json.status -eq "SUCCEEDED") "payment succeeded while Kafka was down"
@@ -292,6 +276,72 @@ try {
         # 20000 gross, fee 400: the merchant was owed 19600. Two refunds of 5000 each return 4900 (and 100 of fee).
         $booked = Wait-Until { (Get-Balance $refundMerchant "MERCHANT") -eq 9800 } 90
         Assert-That $booked "the ledger booked both refunds exactly once: the merchant is owed 9800 paise"
+    }
+
+    if ($IncludeWebhooks) {
+        Write-Host "`n== 13. Webhooks: the merchant is down, comes back, and receives every event once, in order, signed ==" -ForegroundColor Cyan
+        foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
+        $hookMerchant = "e2e-hooks-$run"
+        $merchantUrl = "http://localhost:8084"
+        Invoke-Api DELETE "$merchantUrl/admin/received" | Out-Null
+        Invoke-Api PUT "$merchantUrl/admin/config" @{ mode = "DOWN"; failPercent = 0; secrets = @() } | Out-Null
+
+        $ep = Invoke-Api POST "$PaymentUrl/webhooks/endpoints" @{ merchantId = $hookMerchant; url = "http://merchant-simulator:8084/hooks/$hookMerchant" }
+        Assert-That ($ep.Status -eq 201 -and $ep.Json.secret -like "whsec_*") "an endpoint was registered and its secret shown once"
+        $firstSecret = $ep.Json.secret
+        Invoke-Api PUT "$merchantUrl/admin/config" @{ secrets = @($firstSecret) } | Out-Null
+
+        $pay = Invoke-Api POST "$PaymentUrl/payments" @{ merchantId = $hookMerchant; amountPaise = 20000; method = "UPI" } @{ "Idempotency-Key" = "e2e-$run-hook-pay" }
+        $rf = Invoke-Api POST "$PaymentUrl/payments/$($pay.Json.id)/refunds" @{ merchantId = $hookMerchant; amountPaise = 5000 } @{ "Idempotency-Key" = "e2e-$run-hook-refund" }
+        Assert-That ($pay.Json.status -eq "SUCCEEDED" -and $rf.Json.status -eq "SUCCEEDED") "a payment and a refund happened while the merchant was down"
+
+        $tried = Wait-Until {
+            @((Invoke-Api GET "$PaymentUrl/webhooks/deliveries?merchantId=$hookMerchant").Json |
+                Where-Object { $_.attempts -ge 1 -and $_.lastStatusCode -eq 503 }).Count -ge 1 } 60
+        Assert-That $tried "the platform tried, was answered 503, and kept the event"
+        $waiting = @((Invoke-Api GET "$PaymentUrl/webhooks/deliveries?merchantId=$hookMerchant&status=PENDING").Json).Count
+        Assert-That ($waiting -eq 2) "both events are waiting (2 pending)"
+
+        Invoke-Api PUT "$merchantUrl/admin/config" @{ mode = "UP" } | Out-Null
+        $arrived = Wait-Until { @((Invoke-Api GET "$merchantUrl/admin/received?merchant=$hookMerchant").Json).Count -ge 2 } 120
+        Assert-That $arrived "the merchant came back and received the events"
+        $received = @((Invoke-Api GET "$merchantUrl/admin/received?merchant=$hookMerchant").Json)
+        Assert-That ($received.Count -eq 2) "exactly two events were accepted, once each"
+        Assert-That ($received[0].type -eq "payment.succeeded" -and $received[1].type -eq "refund.succeeded") "in order: payment.succeeded, then refund.succeeded"
+
+        $state = (Invoke-Api GET "$merchantUrl/admin/state").Json
+        $rejectedJson = ConvertTo-Json -InputObject $state.rejected -Depth 5 -Compress
+        Assert-That ($rejectedJson -eq "{}") "every delivery carried a valid signature (the simulator rejected none)"
+
+        Write-Host "  -- replay --" -ForegroundColor DarkGray
+        $delivered = @((Invoke-Api GET "$PaymentUrl/webhooks/deliveries?merchantId=$hookMerchant&status=DELIVERED").Json)
+        $first = $delivered | Where-Object { $_.eventType -eq "payment.succeeded" } | Select-Object -Last 1
+        $replay = Invoke-Api POST "$PaymentUrl/webhooks/deliveries/$($first.id)/replay" @{ merchantId = $hookMerchant }
+        Assert-That ($replay.Status -eq 201) "the merchant asked for the payment event again (HTTP 201)"
+        $absorbed = Wait-Until { (Invoke-Api GET "$merchantUrl/admin/state").Json.duplicates -ge 1 } 60
+        Assert-That $absorbed "it arrived again and the merchant recognised it by its event id"
+        Assert-That (@((Invoke-Api GET "$merchantUrl/admin/received?merchant=$hookMerchant").Json).Count -eq 2) "so it was not processed twice"
+
+        Write-Host "  -- secret rotation --" -ForegroundColor DarkGray
+        $rotated = Invoke-Api POST "$PaymentUrl/webhooks/endpoints/$($ep.Json.id)/rotate-secret" @{ merchantId = $hookMerchant; overlapMinutes = 60 }
+        Assert-That ($rotated.Status -eq 200 -and $rotated.Json.secret -ne $firstSecret) "a new secret was issued"
+        Invoke-Api PUT "$merchantUrl/admin/config" @{ secrets = @($firstSecret) } | Out-Null   # a merchant that has not switched yet
+        $p2 = Invoke-Api POST "$PaymentUrl/payments" @{ merchantId = $hookMerchant; amountPaise = 10000; method = "UPI" } @{ "Idempotency-Key" = "e2e-$run-hook-pay2" }
+        $viaOld = Wait-Until { @((Invoke-Api GET "$merchantUrl/admin/received?merchant=$hookMerchant").Json).Count -ge 3 } 60
+        Assert-That $viaOld "during the overlap a merchant still on the OLD secret keeps verifying"
+        Invoke-Api PUT "$merchantUrl/admin/config" @{ secrets = @($rotated.Json.secret) } | Out-Null   # the merchant has switched
+        $p3 = Invoke-Api POST "$PaymentUrl/payments" @{ merchantId = $hookMerchant; amountPaise = 10000; method = "UPI" } @{ "Idempotency-Key" = "e2e-$run-hook-pay3" }
+        $viaNew = Wait-Until { @((Invoke-Api GET "$merchantUrl/admin/received?merchant=$hookMerchant").Json).Count -ge 4 } 60
+        Assert-That $viaNew "and one that has switched to the NEW secret verifies too"
+
+        Write-Host "  -- a merchant with the wrong secret --" -ForegroundColor DarkGray
+        Invoke-Api PUT "$merchantUrl/admin/config" @{ secrets = @("whsec_not_the_right_one") } | Out-Null
+        $p4 = Invoke-Api POST "$PaymentUrl/payments" @{ merchantId = $hookMerchant; amountPaise = 10000; method = "UPI" } @{ "Idempotency-Key" = "e2e-$run-hook-pay4" }
+        $refused = Wait-Until { (Invoke-Api GET "$merchantUrl/admin/state").Json.rejected.BAD_SIGNATURE -ge 1 } 60
+        Assert-That $refused "a merchant that cannot verify the signature refuses it (401)"
+        Invoke-Api PUT "$merchantUrl/admin/config" @{ secrets = @($rotated.Json.secret) } | Out-Null
+        $recovered = Wait-Until { @((Invoke-Api GET "$merchantUrl/admin/received?merchant=$hookMerchant").Json).Count -ge 5 } 120
+        Assert-That $recovered "and once it has the right secret the retried event is delivered"
     }
 }
 finally {
