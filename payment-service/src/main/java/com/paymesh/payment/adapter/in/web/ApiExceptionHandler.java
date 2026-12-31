@@ -8,6 +8,9 @@ import com.paymesh.payment.application.rules.RuleNotFoundException;
 import com.paymesh.payment.domain.rules.RuleValidationException;
 import com.paymesh.payment.application.RefundNotFoundException;
 import com.paymesh.payment.domain.refund.RefundNotAllowedException;
+import com.paymesh.payment.application.webhook.WebhookConflictException;
+import com.paymesh.payment.application.webhook.WebhookNotFoundException;
+import com.paymesh.payment.domain.webhook.WebhookValidationException;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
@@ -66,6 +69,21 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(RefundNotFoundException.class)
     ProblemDetail onRefundNotFound(RefundNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "Not found", ex.getMessage());
+    }
+
+    @ExceptionHandler(WebhookValidationException.class)
+    ProblemDetail onWebhookInvalid(WebhookValidationException ex) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "Webhook invalid", ex.getMessage());
+    }
+
+    @ExceptionHandler(WebhookConflictException.class)
+    ProblemDetail onWebhookConflict(WebhookConflictException ex) {
+        return problem(HttpStatus.CONFLICT, "Conflict", ex.getMessage());
+    }
+
+    @ExceptionHandler(WebhookNotFoundException.class)
+    ProblemDetail onWebhookNotFound(WebhookNotFoundException ex) {
         return problem(HttpStatus.NOT_FOUND, "Not found", ex.getMessage());
     }
 

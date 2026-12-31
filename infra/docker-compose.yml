@@ -143,6 +143,9 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       PAYMESH_ROUTING_STRATEGY: ${ROUTING_STRATEGY:-adaptive}
       PAYMESH_LEDGER_TRANSPORT: ${LEDGER_TRANSPORT:-kafka}
+      # Dev-only: the demo "merchant" is a container on the private network, reached over plain http.
+      PAYMESH_WEBHOOKS_ALLOW_PRIVATE_ADDRESSES: ${WEBHOOKS_ALLOW_PRIVATE:-true}
+      PAYMESH_WEBHOOKS_ALLOW_INSECURE_HTTP: ${WEBHOOKS_ALLOW_INSECURE_HTTP:-true}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:

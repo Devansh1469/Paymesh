@@ -111,4 +111,14 @@ paymesh:
       # A refund that cannot reach its provider is retried with growing pauses, for as long as it takes.
       base-backoff: 2s
       max-backoff: 5m
+  webhooks:
+    # Secure by default. Both are switched on in docker-compose and in tests, where the "merchant" is a
+    # container or a loopback address. Never relax them where merchants register their own endpoints.
+    allow-private-addresses: false
+    allow-insecure-http: false
+    # Encrypts signing secrets at rest. The default is for development only: set WEBHOOK_SECRET_KEY to a long random value.
+    secret-encryption-key: ${WEBHOOK_SECRET_KEY:dev-only-key-do-not-use-in-production}
+    # How long the previous secret keeps signing after a rotation.
+    default-secret-overlap: 24h
+    max-endpoints-per-merchant: 10
     

@@ -37,6 +37,7 @@ public class PaymentService {
 
     private final PaymentMetrics metrics;
 
+    private final MerchantNotifier notifier;
 
     public PaymentService(
             PaymentRepository payments,
@@ -46,6 +47,7 @@ public class PaymentService {
             ProviderSelector selector,
             FeePolicy fees,
             PaymentMetrics metrics,
+            MerchantNotifier notifier,
             TransactionTemplate tx,
             Clock clock) {
         this.payments = payments;
@@ -55,13 +57,16 @@ public class PaymentService {
         this.selector = selector;
         this.fees = fees;
         this.metrics = metrics;
+        this.notifier = notifier;
         this.tx = tx;
         this.clock = clock;
     }
 
     /**
-     * Deliberately not @Transactional. The idempotency claim and each state change are short
-     * transactions of their own, because a transaction spanning the PSP call would hold a
+     * Deliberately not @Transactional. The idempotency claim and each state change
+     * are short
+     * transactions of their own, because a transaction spanning the PSP call would
+     * hold a
      * database connection for as long as the slowest provider takes to answer.
      */
     public PaymentResult create(CreatePaymentCommand command) {
@@ -69,10 +74,13 @@ public class PaymentService {
         Payment payment = Payment.create(command.merchantId(), command.amount(), command.method(), clock)
                 .startProcessing(clock);
         IdempotencyRecord claim = new IdempotencyRecord(
-                command.merchantId(), command.idempotencyKey(), command.fingerprint(), payment.id(), payment.createdAt());
+                command.merchantId(), command.idempotencyKey(), command.fingerprint(), payment.id(),
+                payment.createdAt());
 
-        // Key and payment commit together, so a visible key always has its payment. Concurrent
-        // requests with the same key block on the unique index, then see the winner's row.
+        // Key and payment commit together, so a visible key always has its payment.
+        // Concurrent
+        // requests with the same key block on the unique index, then see the winner's
+        // row.
         boolean claimed = Boolean.TRUE.equals(tx.execute(status -> {
             if (!keys.claim(claim)) {
                 return false;
@@ -102,8 +110,10 @@ public class PaymentService {
         }
         Payment payment = payments.findById(existing.paymentId())
                 .orElseThrow(() -> new IllegalStateException("idempotency key points at a missing payment"));
-        // Not terminal means the first request is still running (or crashed; stale payments are
-        // recovered by a sweeper added later). Answering with the half-done state would mislead.
+        // Not terminal means the first request is still running (or crashed; stale
+        // payments are
+        // recovered by a sweeper added later). Answering with the half-done state would
+        // mislead.
         if (!payment.status().isTerminal()) {
             throw new RequestInProgressException();
         }
@@ -128,19 +138,21 @@ public class PaymentService {
                     return settleSucceeded(payment, provider.name());
                 }
                 case ChargeOutcome.Declined declined -> {
-                    return settle(payment, payment.fail("declined: " + declined.reason(), clock));
+                    return settleFailed(payment, payment.fail("declined: " + declined.reason(), clock));
                 }
                 case ChargeOutcome.Unavailable unavailable ->
-                        log.warn("provider {} unavailable for payment {}: {}",
-                                provider.name(), payment.id(), unavailable.reason());
+                    log.warn("provider {} unavailable for payment {}: {}",
+                            provider.name(), payment.id(), unavailable.reason());
             }
         }
-        return settle(payment, payment.fail("no provider available", clock));
+        return settleFailed(payment, payment.fail("no provider available", clock));
     }
 
     /**
-     * The status change and the ledger task commit together (transactional outbox). A payment
-     * can therefore never be SUCCEEDED without its ledger posting queued, and a ledger outage
+     * The status change and the ledger task commit together (transactional outbox).
+     * A payment
+     * can therefore never be SUCCEEDED without its ledger posting queued, and a
+     * ledger outage
      * cannot undo a charge that already happened.
      */
     private Payment settleSucceeded(Payment previous, String provider) {
@@ -149,11 +161,15 @@ public class PaymentService {
         tx.executeWithoutResult(status -> {
             payments.update(previous, next);
             outbox.enqueue(next.id(), fee, clock.instant());
+            notifier.paymentCompleted(next);
         });
         return next;
     }
 
-    /** The contract says providers must not throw. If one does anyway, fail over instead of stranding the payment. */
+    /**
+     * The contract says providers must not throw. If one does anyway, fail over
+     * instead of stranding the payment.
+     */
     private ChargeOutcome chargeSafely(PaymentProvider provider, ChargeRequest request) {
         try {
             return provider.charge(request);
@@ -163,12 +179,20 @@ public class PaymentService {
         }
     }
 
-    private Payment settle(Payment previous, Payment next) {
-        payments.update(previous, next);
+    /**
+     * The status change and the merchant notification commit together, like a
+     * success does.
+     */
+    private Payment settleFailed(Payment previous, Payment next) {
+        tx.executeWithoutResult(status -> {
+            payments.update(previous, next);
+            notifier.paymentCompleted(next);
+        });
         return next;
     }
 
     private PaymentView view(Payment payment) {
         return new PaymentView(payment, attempts.findByPaymentId(payment.id()));
     }
+
 }
