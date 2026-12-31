@@ -24,6 +24,7 @@
         <module>ledger-service</module>
         <module>psp-simulator</module>
         <module>verifier-worker</module>
+        <module>merchant-simulator</module>
     </modules>
 
     <properties>

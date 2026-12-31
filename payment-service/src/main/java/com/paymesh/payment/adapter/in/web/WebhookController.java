@@ -11,6 +11,7 @@ import com.paymesh.payment.application.webhook.CreatedEndpoint;
 import com.paymesh.payment.application.webhook.WebhookDeliveryService;
 import com.paymesh.payment.application.webhook.WebhookEndpointService;
 import com.paymesh.payment.domain.webhook.DeliveryStatus;
+import com.paymesh.payment.domain.webhook.DeliverySummary;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -105,5 +106,23 @@ class WebhookController {
             @RequestParam(required = false) DeliveryStatus status,
             @RequestParam(defaultValue = "50") int limit) {
         return deliveries.list(merchantId, status, limit).stream().map(DeliveryResponse::from).toList();
+    }
+
+    @PostMapping("/deliveries/{id}/replay")
+    @Operation(
+            summary = "Send an event to an endpoint again",
+            description = "For a merchant that lost an event. It becomes a new delivery with its own retries. "
+                    + "Refused while the event is still waiting to be sent to that endpoint.")
+    @ApiResponse(responseCode = "201", description = "The event was queued again")
+    @ApiResponse(responseCode = "404", description = "No such delivery for this merchant")
+    @ApiResponse(responseCode = "409", description = "The delivery, or a replay of it, is still waiting")
+    ResponseEntity<DeliveryResponse> replay(@PathVariable long id, @Valid @RequestBody MerchantScope scope) {
+        DeliverySummary created = this.deliveries.replay(id, scope.merchantId());
+        URI location = ServletUriComponentsBuilder.fromCurrentContextPath()
+                .path("/webhooks/deliveries")
+                .queryParam("merchantId", scope.merchantId())
+                .build()
+                .toUri();
+        return ResponseEntity.created(location).body(DeliveryResponse.from(created));
     }
 }

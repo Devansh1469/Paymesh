@@ -53,3 +53,16 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "A provider refused refunds. Customers are waiting and a person has to look."
+
+      - alert: WebhookDeliveriesGaveUp
+        expr: (sum(increase(paymesh_webhooks_deliveries_total{outcome="dead"}[10m])) or vector(0)) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A webhook delivery gave up after 24 hours. The merchant can replay it, or has to be told."
+
+      - alert: WebhookWorkerBehind
+        expr: max(paymesh_webhooks_oldest_due_lag_seconds) > 300
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Webhook deliveries have been due for over 5 minutes and are not being sent. The worker is stuck or down."

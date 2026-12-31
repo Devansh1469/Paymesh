@@ -82,6 +82,25 @@ services:
       retries: 20
       start_period: 20s
 
+  merchant-simulator:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: merchant-simulator
+    image: paymesh/merchant-simulator:dev
+    container_name: paymesh-merchant-simulator
+    environment:
+      JAVA_OPTS: -Xmx128m
+    ports:
+      - "127.0.0.1:8084:8084"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
   ledger-service:
     profiles: ["app"]
     build:

@@ -9,4 +9,18 @@ public record WebhookProperties(
         boolean allowInsecureHttp,
         String secretEncryptionKey,
         Duration defaultSecretOverlap,
-        int maxEndpointsPerMerchant) {}
+        int maxEndpointsPerMerchant,
+        Delivery delivery) {
+
+    public record Delivery(
+            boolean enabled,
+            long pollIntervalMillis,
+            Duration lease,
+            int batchSize,
+            int perEndpointConcurrency,
+            Duration connectTimeout,
+            Duration requestTimeout,
+            Duration baseBackoff,
+            Duration maxBackoff,
+            Duration giveUpAfter) {}
+}

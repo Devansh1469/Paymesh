@@ -34,6 +34,10 @@ FROM runtime AS payment-service
 COPY --from=build /workspace/payment-service/target/payment-service-*.jar /app/app.jar
 EXPOSE 8080
 
+FROM runtime AS merchant-simulator
+COPY --from=build /workspace/merchant-simulator/target/merchant-simulator-*.jar /app/app.jar
+EXPOSE 8084
+
 FROM runtime AS verifier-worker
 # The checkpoint lives on a volume. Creating the directory here, owned by the unprivileged user,
 # is what lets a fresh named volume be written to.
