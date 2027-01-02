@@ -12,6 +12,10 @@ import com.paymesh.payment.application.webhook.WebhookConflictException;
 import com.paymesh.payment.application.webhook.WebhookNotFoundException;
 import com.paymesh.payment.domain.webhook.WebhookValidationException;
 import com.paymesh.payment.application.webhook.DeliveryNotFoundException;
+import com.paymesh.payment.application.reconciliation.ProviderNotFoundException;
+import com.paymesh.payment.application.reconciliation.SettlementNotFoundException;
+import com.paymesh.payment.domain.reconciliation.SettlementFormatException;
+import com.paymesh.payment.domain.reconciliation.SettlementSourceException;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
@@ -90,6 +94,24 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(DeliveryNotFoundException.class)
     ProblemDetail onDeliveryNotFound(DeliveryNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "Not found", ex.getMessage());
+    }
+
+    @ExceptionHandler(SettlementFormatException.class)
+    ProblemDetail onSettlementRejected(SettlementFormatException ex) {
+        ProblemDetail problem = problem(HttpStatus.UNPROCESSABLE_CONTENT, "Settlement file rejected", ex.getMessage());
+        problem.setProperty("errors", ex.problems());
+        problem.setProperty("omitted", ex.omitted());
+        return problem;
+    }
+
+    @ExceptionHandler(SettlementSourceException.class)
+    ProblemDetail onSettlementSource(SettlementSourceException ex) {
+        return problem(HttpStatus.BAD_GATEWAY, "Provider unavailable", ex.getMessage());
+    }
+
+    @ExceptionHandler({ ProviderNotFoundException.class, SettlementNotFoundException.class })
+    ProblemDetail onSettlementNotFound(RuntimeException ex) {
         return problem(HttpStatus.NOT_FOUND, "Not found", ex.getMessage());
     }
 

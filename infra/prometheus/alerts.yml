@@ -66,3 +66,9 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Webhook deliveries have been due for over 5 minutes and are not being sent. The worker is stuck or down."
+
+      - alert: SettlementFileRejected
+        expr: (sum(increase(paymesh_settlement_files_total{result="rejected"}[1h])) or vector(0)) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A provider settlement file could not be trusted and was not imported. Reconciliation for that day is blind until it is fixed."
