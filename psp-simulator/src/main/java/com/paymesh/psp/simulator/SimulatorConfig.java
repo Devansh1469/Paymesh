@@ -2,6 +2,7 @@ package com.paymesh.psp.simulator;
 
 import java.util.Random;
 import java.util.random.RandomGenerator;
+import java.time.Clock;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -24,5 +25,10 @@ class SimulatorConfig {
                 throw new IllegalStateException("interrupted while simulating latency", e);
             }
         };
+    }
+
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
     }
 }
