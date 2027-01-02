@@ -31,4 +31,10 @@ public interface LedgerOutboxRepository {
     void markDead(long id, String error);
 
     OutboxStats stats();
+
+    /** Puts a capture that was delivered or gave up back in the queue. @return false if it is not DONE or DEAD */
+    boolean requeueCapture(UUID paymentId, Instant now);
+
+    /** Same, for a refund's event. */
+    boolean requeueRefund(UUID refundId, Instant now);
 }

@@ -71,6 +71,12 @@ See `docs/adr/`.
 | A merchant cannot verify a signature | It answers 401 and Paymesh keeps retrying, so fixing the secret delivers the event |
 | A merchant registers a URL that points inside our network | Refused at registration, and refused again just before every attempt |
 | A merchant's server redirects | The redirect is not followed and counts as a failure |
+| A provider charges a customer but its answer is lost | We record a failed attempt. Reconciliation finds the charge in the provider's file (`UNCONFIRMED`); an operator reverses it at the provider, idempotently |
+| A provider's settlement file is incomplete or corrupt | Refused whole (HTTP 422, with the problems listed); nothing is imported and no run happens on it |
+| A provider reports money we never asked for | `UNKNOWN` break; only a person can acknowledge it, because it may not be ours |
+| A success we recorded never reached the ledger | `MISSING_IN_LEDGER` break; `REPUBLISH` queues the event again, and the next run clears it |
+| The ledger cannot be read during a run | The run says `ledgerChecked: false` and neither raises nor clears a ledger break |
+| Two reconciliation runs of one window at the same moment | Applied one after the other; exactly one break is ever created |
 
 ## 9. Observability
 Metrics are scraped by Prometheus and shown on a provisioned Grafana dashboard. The signals that

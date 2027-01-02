@@ -242,6 +242,29 @@
       "options": { "colorMode": "background", "graphMode": "none", "textMode": "auto",
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
       "targets": [{ "expr": "sum(paymesh_webhooks_dead)", "refId": "A" }]
+    },
+    {
+      "id": 24, "type": "stat", "title": "Open reconciliation breaks",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 60 },
+      "fieldConfig": { "defaults": { "unit": "short",
+        "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } },
+        "overrides": [] },
+      "options": { "colorMode": "background", "graphMode": "none", "textMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [{ "expr": "max(paymesh_reconciliation_breaks_open)", "refId": "A" }]
+    },
+    {
+      "id": 25, "type": "stat", "title": "Oldest open break",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 60 },
+      "fieldConfig": { "defaults": { "unit": "s",
+        "thresholds": { "mode": "absolute", "steps": [
+          { "color": "green", "value": null }, { "color": "yellow", "value": 3600 }, { "color": "red", "value": 86400 }] } },
+        "overrides": [] },
+      "options": { "colorMode": "value", "graphMode": "none", "textMode": "auto",
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [{ "expr": "max(paymesh_reconciliation_oldest_open_break_age_seconds)", "refId": "A" }]
     }
   ]
 }

@@ -2,6 +2,7 @@ package com.paymesh.ledger.domain;
 
 import com.paymesh.common.events.PaymentCaptured;
 import com.paymesh.common.money.Money;
+import com.paymesh.common.events.LedgerReferences;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -25,9 +26,12 @@ public final class CapturePostingPolicy {
     private CapturePostingPolicy() {}
 
     /** Deterministic, so a redelivered capture hits the ledger's duplicate check instead of posting twice. */
+    // public static String referenceFor(UUID paymentId) {
+    //     return "payment:" + paymentId + ":capture";
+    // }
     public static String referenceFor(UUID paymentId) {
-        return "payment:" + paymentId + ":capture";
-    }
+    return LedgerReferences.capture(paymentId);
+}
 
     public static String descriptionFor(PaymentCaptured event) {
         return "Capture of payment %s via %s".formatted(event.paymentId(), event.provider());

@@ -16,6 +16,10 @@ import com.paymesh.payment.application.reconciliation.ProviderNotFoundException;
 import com.paymesh.payment.application.reconciliation.SettlementNotFoundException;
 import com.paymesh.payment.domain.reconciliation.SettlementFormatException;
 import com.paymesh.payment.domain.reconciliation.SettlementSourceException;
+import com.paymesh.payment.application.reconciliation.BreakConflictException;
+import com.paymesh.payment.application.reconciliation.ReconciliationNotFoundException;
+import com.paymesh.payment.application.reconciliation.ResolutionNotAllowedException;
+import com.paymesh.payment.application.reconciliation.UpstreamUnavailableException;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpHeaders;
@@ -113,6 +117,26 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler({ ProviderNotFoundException.class, SettlementNotFoundException.class })
     ProblemDetail onSettlementNotFound(RuntimeException ex) {
         return problem(HttpStatus.NOT_FOUND, "Not found", ex.getMessage());
+    }
+
+    @ExceptionHandler(ReconciliationNotFoundException.class)
+    ProblemDetail onReconciliationNotFound(ReconciliationNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "Not found", ex.getMessage());
+    }
+
+    @ExceptionHandler(BreakConflictException.class)
+    ProblemDetail onBreakConflict(BreakConflictException ex) {
+        return problem(HttpStatus.CONFLICT, "Conflict", ex.getMessage());
+    }
+
+    @ExceptionHandler(ResolutionNotAllowedException.class)
+    ProblemDetail onResolutionNotAllowed(ResolutionNotAllowedException ex) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "Not allowed", ex.getMessage());
+    }
+
+    @ExceptionHandler(UpstreamUnavailableException.class)
+    ProblemDetail onUpstreamUnavailable(UpstreamUnavailableException ex) {
+        return problem(HttpStatus.BAD_GATEWAY, "Provider unavailable", ex.getMessage());
     }
 
     @Override

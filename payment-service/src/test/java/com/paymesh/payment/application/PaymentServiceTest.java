@@ -9,10 +9,12 @@ import com.paymesh.payment.ScriptedProvider;
 import com.paymesh.payment.StubProviders;
 import com.paymesh.payment.SwitchableProviderSelector;
 import com.paymesh.payment.domain.AttemptOutcome;
+import com.paymesh.payment.domain.Payment;
 import com.paymesh.payment.domain.PaymentAttempt;
 import com.paymesh.payment.domain.PaymentMethod;
 import com.paymesh.payment.domain.PaymentStatus;
 import com.paymesh.payment.domain.provider.ChargeOutcome;
+import com.paymesh.payment.domain.reconciliation.ChargeReferences;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -159,5 +161,17 @@ class PaymentServiceTest extends PostgresTestSupport {
 
         assertThat(completed("succeeded") - succeededBefore).isEqualTo(1);
         assertThat(completed("failed") - failedBefore).isEqualTo(1);
+    }
+
+    @Test
+    void sendsTheProviderAReferenceThatReconciliationCanParse() {
+        selector.use(alpha);
+
+        Payment payment = payments.create(command(newKey())).view().payment();
+
+        assertThat(alpha.chargeRequests()).singleElement().satisfies(request -> {
+            assertThat(request.reference()).isEqualTo(ChargeReferences.forAttempt(payment.id(), 1));
+            assertThat(ChargeReferences.parse(request.reference())).isPresent();
+        });
     }
 }

@@ -135,4 +135,10 @@ paymesh:
       max-backoff: 1h
       # After this long without a success a delivery is dead-lettered, and the payment's next event is released.
       give-up-after: 24h
+  reconciliation:
+    ledger-url: http://localhost:8081
+    # Events within this long of a window's edge are not expected in that window's file.
+    window-margin: 10m
+    # A success must be this old before the ledger is expected to hold it (booking is asynchronous).
+    ledger-settle-margin: 10m
     

@@ -23,7 +23,8 @@ param(
     [switch]$IncludeKafka,
     [switch]$IncludeVerifier,
     [switch]$IncludeRefunds,
-    [switch]$IncludeWebhooks
+    [switch]$IncludeWebhooks,
+    [switch]$IncludeReconciliation
 )
 
 $ErrorActionPreference = "Stop"
@@ -342,6 +343,162 @@ try {
         Invoke-Api PUT "$merchantUrl/admin/config" @{ secrets = @($rotated.Json.secret) } | Out-Null
         $recovered = Wait-Until { @((Invoke-Api GET "$merchantUrl/admin/received?merchant=$hookMerchant").Json).Count -ge 5 } 120
         Assert-That $recovered "and once it has the right secret the retried event is delivered"
+    }
+    if ($IncludeReconciliation) {
+        Write-Host "`n== 14. Reconciliation: a charge we never heard about is found, reversed, and the books settle ==" -ForegroundColor Cyan
+        $sim = "http://localhost:8082"
+        $recMerchant = "e2e-rec-$run"
+        $winFrom = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+        $winTo = [DateTime]::UtcNow.AddHours(2).ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+        function Set-Alpha($lost) {
+            Invoke-Api PUT "$sim/admin/psps/alpha" @{ errorPercent = 0; declinePercent = 0; minLatencyMillis = 0; maxLatencyMillis = 0; mode = "UP"; lostResponsePercent = $lost } | Out-Null
+        }
+        function Reconcile($provider) {
+            $file = Invoke-Api POST "$PaymentUrl/reconciliation/settlement-files/fetch" @{ provider = $provider; from = $winFrom; to = $winTo }
+            return (Invoke-Api POST "$PaymentUrl/reconciliation/runs" @{ settlementFileId = $file.Json.id; marginSeconds = 0 }).Json
+        }
+        function OpenBreaks($provider) { return @((Invoke-Api GET "$PaymentUrl/reconciliation/breaks?status=OPEN&provider=$provider").Json) }
+
+        # 1. Alpha charges the customer, its answer is lost, and the other providers are down: the payment fails.
+        foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
+        Set-Alpha 100
+        Set-Psp "bravo" "DOWN"; Set-Psp "charlie" "DOWN"
+        $lost = Invoke-Api POST "$PaymentUrl/payments" @{ merchantId = $recMerchant; amountPaise = 12345; method = "UPI" } @{ "Idempotency-Key" = "e2e-$run-rec-lost" }
+        Assert-That ($lost.Json.status -eq "FAILED") "the customer's charge happened at the provider, but we recorded a failed payment"
+                $chargedAtAlpha = @(@((Invoke-Api GET "$sim/admin/psps/alpha/events").Json) |
+            Where-Object { $_.type -eq "CHARGE" -and $_.merchantReference -like "$($lost.Json.id):*" })
+        Assert-That ($chargedAtAlpha.Count -eq 1) "alpha charged the customer (it is in alpha's own records) although we saw a failure"
+
+        # 2. Two ordinary payments, both at alpha (the only provider up), with the ledger given time to book them.
+        Set-Alpha 0
+        $p2 = Invoke-Api POST "$PaymentUrl/payments" @{ merchantId = $recMerchant; amountPaise = 10000; method = "UPI" } @{ "Idempotency-Key" = "e2e-$run-rec-2" }
+        $p3 = Invoke-Api POST "$PaymentUrl/payments" @{ merchantId = $recMerchant; amountPaise = 20000; method = "UPI" } @{ "Idempotency-Key" = "e2e-$run-rec-3" }
+        Assert-That ($p2.Json.status -eq "SUCCEEDED" -and $p3.Json.status -eq "SUCCEEDED") "two ordinary payments succeeded"
+        foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
+        Wait-Until { [int](docker exec paymesh-postgres psql -U paymesh -d payments -tAc "SELECT count(*) FROM ledger_outbox WHERE status = 'PENDING'").Trim() -eq 0 } 60 | Out-Null
+        Start-Sleep -Seconds 10
+
+        # 3. Reconcile: exactly the lost charge is reported, and the ledger could be read.
+        # $run1 = Reconcile "alpha"
+        # Assert-That ($run1.ledgerChecked -eq $true) "the run could read the ledger"
+        # $stray = OpenBreaks "alpha" | Where-Object { $_.reference -like "$($lost.Json.id):*" }
+        # Assert-That (@($stray).Count -eq 1 -and $stray.type -eq "UNCONFIRMED" -and $stray.subject -eq "CHARGE") "the charge we never heard about is found (UNCONFIRMED)"
+        # #Assert-That ((OpenBreaks "alpha").Count -eq 1) "and it is the only open break: everything else agrees, including the ledger"
+        # $firstRunBreaks = @(OpenBreaks "alpha")
+        # Write-Host "`n  First reconciliation run - open breaks:" -ForegroundColor Yellow
+        # $firstRunBreaks | ConvertTo-Json -Depth 10 | Write-Host
+        # Assert-That ($firstRunBreaks.Count -eq 1) "and it is the only open break: everything else agrees, including the ledger"
+        $run1 = Reconcile "alpha"
+        Write-Host "`nFIRST RUN SUMMARY:" -ForegroundColor Yellow
+        $run1 | ConvertTo-Json -Depth 10 | Write-Host
+
+        Assert-That ($run1.ledgerChecked -eq $true) "the run could read the ledger"
+
+        $stray = OpenBreaks "alpha" | Where-Object { $_.reference -like "$($lost.Json.id):*" }
+        Assert-That (@($stray).Count -eq 1 -and $stray.type -eq "UNCONFIRMED" -and $stray.subject -eq "CHARGE") "the charge we never heard about is found (UNCONFIRMED)"
+
+        $firstRunBreaks = @(OpenBreaks "alpha")
+        Write-Host "`nALL FIRST-RUN OPEN BREAKS:" -ForegroundColor Yellow
+        $firstRunBreaks | ConvertTo-Json -Depth 10 | Write-Host
+
+        Assert-That ($firstRunBreaks.Count -eq 1) "and it is the only open break: everything else agrees, including the ledger"
+
+        # 4. Reverse it: the customer is made whole and the provider's net for that charge is zero.
+        $rev = Invoke-Api POST "$PaymentUrl/reconciliation/breaks/$($stray.id)/resolve" @{ action = "REVERSE_CHARGE"; resolvedBy = "e2e"; note = "customer charged but the payment failed" }
+        Assert-That ($rev.Status -eq 200 -and $rev.Json.status -eq "RESOLVED") "an operator reversed it (RESOLVED)"
+        $events = @((Invoke-Api GET "$sim/admin/psps/alpha/events").Json)
+        $charged = ($events | Where-Object { $_.type -eq "CHARGE" -and $_.merchantReference -eq $stray.reference } | Measure-Object -Property amountPaise -Sum).Sum
+        $refunded = ($events | Where-Object { $_.type -eq "REFUND" -and $_.merchantReference -eq "reversal:$($stray.id)" } | Measure-Object -Property amountPaise -Sum).Sum
+        Assert-That (($charged - $refunded) -eq 0 -and $charged -eq 12345) "the provider's net for that customer is zero (charged 12345, refunded 12345)"
+        $again = Invoke-Api POST "$PaymentUrl/reconciliation/breaks/$($stray.id)/resolve" @{ action = "REVERSE_CHARGE"; resolvedBy = "e2e"; note = "again" }
+        Assert-That ($again.Status -eq 409) "reversing it a second time is refused (HTTP 409)"
+
+        # 5. Reconcile again: the provider's file now also lists our reversal, and nothing is open.
+        $run2 = Reconcile "alpha"
+        Assert-That ((OpenBreaks "alpha").Count -eq 0) "a clean run: the reversal is recognised and the resolved break stays resolved"
+
+        # 6. The provider's file lies in three different ways, one at a time. Each lie must produce exactly its own
+        #    break, and withdrawing the lie must make the break clear by itself.
+        function Charge-Reference($paymentId) {
+            # The reference alpha echoes for a payment's charge (<paymentId>:<attempt>), read from alpha's own records.
+            return (@((Invoke-Api GET "$sim/admin/psps/alpha/events").Json) |
+                Where-Object { $_.type -eq "CHARGE" -and $_.merchantReference -like "${paymentId}:*" } |
+                Select-Object -First 1).merchantReference
+        }
+        function Clear-Faults { Invoke-RestMethod -Method Delete -Uri "$sim/admin/psps/alpha/settlement-faults" | Out-Null }
+        function Set-Fault($faults) {
+            $payload = @{
+                drop = @()
+                amountOverrides = @{}
+                phantoms = @()
+                truncate = $false
+            }
+
+            foreach ($key in $faults.Keys) {
+                $payload[$key] = $faults[$key]
+            }
+
+            $result = Invoke-Api PUT "$sim/admin/psps/alpha/settlement-faults" $payload
+
+            if ($result.Status -ne 200) {
+                throw "Simulator rejected settlement fault configuration: HTTP $($result.Status)"
+            }
+        }
+        $ref2 = Charge-Reference $p2.Json.id
+        $ref3 = Charge-Reference $p3.Json.id
+        Assert-That ($ref2 -and $ref3) "alpha's own records give the references of both ordinary payments"
+
+        # 6a. The file leaves out a charge that really happened.
+        Set-Fault @{ drop = @($ref2) }
+        Reconcile "alpha" | Out-Null
+        $open = @(OpenBreaks "alpha")
+        Write-Host "`n  After dropping a provider charge - open breaks:" -ForegroundColor Yellow
+        $open | ConvertTo-Json -Depth 10 | Write-Host
+
+        Assert-That ($open.Count -eq 1 -and $open[0].type -eq "MISSING_AT_PROVIDER" -and $open[0].reference -eq $ref2) "a charge the provider leaves out of its file is reported (MISSING_AT_PROVIDER)"
+        Clear-Faults
+        $healed = Reconcile "alpha"
+        Assert-That ($healed.cleared -eq 1 -and @(OpenBreaks "alpha").Count -eq 0) "the corrected file clears it by itself"
+
+        # 6b. The file reports a different amount.
+        Set-Fault @{ amountOverrides = @{ $ref3 = 19000 } }
+        Reconcile "alpha" | Out-Null
+        $open = @(OpenBreaks "alpha")
+        Assert-That ($open.Count -eq 1 -and $open[0].type -eq "AMOUNT_MISMATCH" -and $open[0].reference -eq $ref3) "a different amount is reported (AMOUNT_MISMATCH)"
+        Assert-That ($open[0].expectedPaise -eq 20000 -and $open[0].actualPaise -eq 19000) "with both figures: we say 20000 paise, the provider says 19000"
+        Clear-Faults
+        Assert-That ((Reconcile "alpha").cleared -eq 1 -and @(OpenBreaks "alpha").Count -eq 0) "and it clears once the file is right"
+
+        # 6c. The file lists money we never asked for.
+        $ghost = "ghost-$run"
+        Set-Fault @{ phantoms = @(@{ merchantReference = $ghost; amountPaise = 777 }) }
+        Reconcile "alpha" | Out-Null
+        $open = @(OpenBreaks "alpha")
+        Assert-That ($open.Count -eq 1 -and $open[0].type -eq "UNKNOWN" -and $open[0].reference -eq $ghost) "money the provider claims to have moved that we never asked for is reported (UNKNOWN)"
+        $unknownId = $open[0].id
+        $tryReverse = Invoke-Api POST "$PaymentUrl/reconciliation/breaks/$unknownId/resolve" @{ action = "REVERSE_CHARGE"; resolvedBy = "e2e"; note = "try" }
+        Assert-That ($tryReverse.Status -eq 422) "an UNKNOWN charge cannot be reversed (HTTP 422): it might be another system's money"
+        $noNote = Invoke-Api POST "$PaymentUrl/reconciliation/breaks/$unknownId/resolve" @{ action = "ACKNOWLEDGE"; resolvedBy = "e2e" }
+        Assert-That ($noNote.Status -eq 422) "acknowledging without a note is refused (HTTP 422)"
+        $ack = Invoke-Api POST "$PaymentUrl/reconciliation/breaks/$unknownId/resolve" @{ action = "ACKNOWLEDGE"; resolvedBy = "e2e"; note = "confirmed with the provider: another merchant account" }
+        Assert-That ($ack.Status -eq 200 -and $ack.Json.status -eq "RESOLVED") "a person can acknowledge it, with a note (RESOLVED)"
+        Reconcile "alpha" | Out-Null
+        Assert-That ((Invoke-Api GET "$PaymentUrl/reconciliation/breaks/$unknownId").Json.status -eq "RESOLVED") "a later run that still finds it does not reopen what a person decided"
+        Clear-Faults
+
+        # 6d. The file is cut short. It must be refused outright, and no run happens on it.
+        Set-Fault @{ truncate = $true }
+        $runsBefore = @((Invoke-Api GET "$PaymentUrl/reconciliation/runs?provider=alpha").Json).Count
+        $cut = Invoke-Api POST "$PaymentUrl/reconciliation/settlement-files/fetch" @{ provider = "alpha"; from = $winFrom; to = $winTo }
+        Assert-That ($cut.Status -eq 422) "a truncated file is refused (HTTP 422)"
+        Assert-That (@((Invoke-Api GET "$PaymentUrl/reconciliation/runs?provider=alpha").Json).Count -eq $runsBefore) "and nothing was reconciled against it"
+        Clear-Faults
+
+        # 7. Everything is put back, and the books end clean.
+        Reconcile "alpha" | Out-Null
+        Assert-That (@(OpenBreaks "alpha").Count -eq 0) "with the provider telling the truth again, no break is left open"
+        Set-Alpha 0
+        foreach ($psp in $pspNames) { Set-Psp $psp "UP" }
     }
 }
 finally {

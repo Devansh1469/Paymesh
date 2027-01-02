@@ -15,6 +15,8 @@ import com.paymesh.payment.domain.ledger.OutboxItem;
 import com.paymesh.payment.domain.refund.Refund;
 import com.paymesh.payment.domain.refund.RefundRepository;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -36,6 +38,9 @@ class LedgerOutboxRepositoryTest extends PostgresTestSupport {
 
     @Autowired
     private Clock clock;
+
+    @Autowired 
+    private JdbcClient jdbc;
 
     @Test
     void concurrentClaimersNeverReceiveTheSameItem() throws Exception {
@@ -160,5 +165,32 @@ class LedgerOutboxRepositoryTest extends PostgresTestSupport {
 
         assertThatThrownBy(() -> outbox.enqueueRefund(refund.id(), payment.id(), clock.instant()))
                 .isInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    void aDeliveredCaptureOrRefundCanBeQueuedAgainButOneStillWaitingCannot() {
+        Payment payment = succeededPayment();
+        outbox.enqueue(payment.id(), Money.ofPaise(20), clock.instant());
+
+        assertThat(outbox.requeueCapture(payment.id(), clock.instant())).isFalse(); // still PENDING
+
+        jdbc.sql("UPDATE ledger_outbox SET status = 'DONE', completed_at = now() WHERE kind = 'CAPTURE' AND payment_id = :id")
+                .param("id", payment.id()).update();
+        assertThat(outbox.requeueCapture(payment.id(), clock.instant())).isTrue();
+        assertThat(jdbc.sql("SELECT status FROM ledger_outbox WHERE kind = 'CAPTURE' AND payment_id = :id").param("id", payment.id())
+                .query(String.class).single()).isEqualTo("PENDING");
+        assertThat(outbox.requeueCapture(payment.id(), clock.instant())).isFalse();
+        assertThat(outbox.requeueCapture(UUID.randomUUID(), clock.instant())).isFalse();
+    }
+
+    @Test
+    void aRefundsEventCanBeQueuedAgainToo() {
+        Payment payment = succeededPayment();
+        Refund refund = succeededRefund(payment);
+        outbox.enqueueRefund(refund.id(), payment.id(), clock.instant());
+        jdbc.sql("UPDATE ledger_outbox SET status = 'DEAD' WHERE refund_id = :id").param("id", refund.id()).update();
+
+        assertThat(outbox.requeueRefund(refund.id(), clock.instant())).isTrue();
+        assertThat(outbox.requeueRefund(refund.id(), clock.instant())).isFalse();
     }
 }

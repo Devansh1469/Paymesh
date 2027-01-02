@@ -7,6 +7,8 @@ import com.paymesh.payment.domain.provider.RefundOutcome;
 import com.paymesh.payment.domain.provider.RefundRequest;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.List; 
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** A provider whose behaviour the test scripts, and which counts how often it was called. */
 public final class ScriptedProvider implements PaymentProvider {
@@ -16,6 +18,16 @@ public final class ScriptedProvider implements PaymentProvider {
     private volatile Supplier<RefundOutcome> refundBehaviour = () -> new RefundOutcome.Rejected("refunds not scripted");
     private final AtomicInteger calls = new AtomicInteger();
     private final AtomicInteger refundCalls = new AtomicInteger();
+    private final List<ChargeRequest> chargeRequests = new CopyOnWriteArrayList<>();
+    private final List<RefundRequest> refundRequests = new CopyOnWriteArrayList<>();
+
+    public List<ChargeRequest> chargeRequests() {
+        return chargeRequests;
+    }
+
+    public List<RefundRequest> refundRequests() {
+        return refundRequests;
+    }
 
     public ScriptedProvider(String name, Supplier<ChargeOutcome> behaviour) {
         this.name = name;
@@ -43,12 +55,14 @@ public final class ScriptedProvider implements PaymentProvider {
 
     @Override
     public ChargeOutcome charge(ChargeRequest request) {
+        chargeRequests.add(request);
         calls.incrementAndGet();
         return behaviour.get();
     }
 
     @Override
     public RefundOutcome refund(RefundRequest request) {
+        refundRequests.add(request);
         refundCalls.incrementAndGet();
         return refundBehaviour.get();
     }
