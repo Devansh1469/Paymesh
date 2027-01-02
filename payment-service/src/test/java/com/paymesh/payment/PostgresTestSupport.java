@@ -20,7 +20,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
     "paymesh.webhooks.delivery.enabled=false",
     "paymesh.webhooks.delivery.batch-size=500",
     "paymesh.webhooks.delivery.per-endpoint-concurrency=3",
-    "spring.kafka.admin.auto-create=false"
+    "spring.kafka.admin.auto-create=false",
+    "paymesh.payments.recovery.enabled=false",
+    "paymesh.payments.recovery.batch-size=500",
 })
 public abstract class PostgresTestSupport {
 

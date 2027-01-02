@@ -41,4 +41,16 @@ class MicrometerPaymentMetricsTest {
         assertThat(attempts.count()).isEqualTo(2);
         assertThat(attempts.totalAmount()).isEqualTo(4);
     }
+
+    @Test
+    void countsRecoveredPaymentsByOutcomeAndTheSeriesExistFromTheStart() {
+        assertThat(registry.get("paymesh.payments.recovered").tag("status", "succeeded").counter().count()).isZero();
+
+        metrics.recovered(PaymentStatus.SUCCEEDED);
+        metrics.recovered(PaymentStatus.FAILED);
+        metrics.recovered(PaymentStatus.FAILED);
+
+        assertThat(registry.get("paymesh.payments.recovered").tag("status", "succeeded").counter().count()).isEqualTo(1);
+        assertThat(registry.get("paymesh.payments.recovered").tag("status", "failed").counter().count()).isEqualTo(2);
+    }
 }

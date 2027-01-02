@@ -9,8 +9,8 @@ data, fails over when a provider is unavailable, never charges twice for the sam
 books every rupee in an append-only double-entry ledger that an independent process audits
 continuously, including for tampering that keeps the books balanced.
 
-> **Status:** Phase 2 complete. The providers are simulated and the money is virtual: this is an
-> engineering project, not a payment processor.
+> **Status:** feature-complete for its scope. The providers are simulated and the money is virtual: this is an
+> engineering project, not a payment processor. What is still not built, and why, is in [docs/KNOWN_GAPS.md](docs/KNOWN_GAPS.md).
 
 ## What it does
 
@@ -50,6 +50,8 @@ continuously, including for tampering that keeps the books balanced.
   other check can see: a provider that charged a customer while we recorded a failure. An operator can reverse the
   stray charge at the provider, republish an event the ledger never got, or acknowledge a break with a note
   ([docs/RECONCILIATION.md](docs/RECONCILIATION.md)). Nothing moves money by itself.
+- **Crash recovery.** A payment stranded by a crash between a provider's answer and its settlement is settled by a sweeper,
+  so a merchant's retries stop being told "in progress".
 
 ## Architecture
 
@@ -161,21 +163,20 @@ ledger behind its own guards to check that the verifier notices.
  | [0020](docs/adr/0020-webhook-delivery-is-ordered-per-payment-and-at-least-once.md) | Webhook delivery is ordered per payment, at least once, and persistent |
  | [0021](docs/adr/0021-settlement-files-are-strict-immutable-evidence.md) | Settlement files are strict, all-or-nothing, immutable evidence | 
 | [0022](docs/adr/0022-reconciliation-compares-three-accounts-and-leaves-decisions-to-a-person.md) | Reconciliation compares three accounts and leaves decisions to a person |
+| [0023](docs/adr/0023-recover-payments-a-crash-left-processing.md) | Recover payments a crash left PROCESSING |
+| [0024](docs/adr/0024-scope-boundaries-real-psp-and-authentication.md) | Scope boundaries: a real PSP and authentication |
 
 See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
 
 ## Known gaps
 
-- The routing-rules API has no authentication, and rule changes have no audit trail.
-- The verifier's tamper evidence is only as strong as its checkpoint volume. Production needs a
-  write-once store for checkpoints (ADR-0015).
-- Dead letters (the topic and DEAD outbox rows) have no automated replay.
-- Providers are simulated. A real sandbox adapter, reconciliation against provider settlement files,
-  refunds and merchant webhooks are the next phase.
-- Single-node Kafka, Redis and PostgreSQL. High availability is out of scope.
-- Reconciliation runs when asked; nothing schedules it, and one that has never run raises no alert.
-- A lost response still charges the customer until an operator reverses the charge (ADR-0022). Retrying the same
-  provider with the same reference before failing over would prevent most of these.
+- Find them here: [docs/KNOWN_GAPS.md](docs/KNOWN_GAPS.md)
+- 
+## Roadmap
+- [x] **Phase 1, MVP:** ledger, idempotent payments, simulated providers with failover, outbox
+- [x] **Phase 2, core:** adaptive routing, circuit breakers, rule engine, Kafka transport, invariant verifier, metrics, dashboard, benchmark
+- [x] **Phase 3, polish:** refunds, merchant webhooks, reconciliation, recovery of payments a crash left unsettled
+- [ ] - [ ] **Not built, by choice:** authentication, a real PSP integration, scheduled reconciliation ([KNOWN_GAPS](docs/KNOWN_GAPS.md))
 
 ## Roadmap
 
