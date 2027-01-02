@@ -117,7 +117,31 @@ powershell -File .\scripts\benchmark.ps1
 ```
 
 <!-- Paste the table printed by the script (also saved to loadtest/results/summary.md). -->
-_Results: run the benchmark and paste the table here._
+Load: 20 payments/s for 120 s. Alpha degradation: timeout (from 30 s to 90 s).
+
+| Phase | Metric | fixed | adaptive |
+|---|---|---|---|
+| normal | payments | 601 | 575 |
+| normal | success rate | 100.0% | 100.0% |
+| normal | p95 latency | 286 ms | 4,298 ms |
+| normal | p99 latency | 464 ms | 5,279 ms |
+| normal | average latency | 131 ms | 897 ms |
+| normal | wasted attempts / payment | 0.00 | 0.00 |
+| normal | alpha tried first | 100.0% | 55.0% |
+| degraded | payments | 1200 | 1200 |
+| degraded | success rate | 100.0% | 100.0% |
+| degraded | p95 latency | 2,203 ms | 1,079 ms |
+| degraded | p99 latency | 2,326 ms | 2,869 ms |
+| degraded | average latency | 2,115 ms | 260 ms |
+| degraded | wasted attempts / payment | 1.00 | 0.04 |
+| degraded | alpha tried first | 100.0% | 5.0% |
+| recovered | payments | 599 | 599 |
+| recovered | success rate | 100.0% | 100.0% |
+| recovered | p95 latency | 202 ms | 378 ms |
+| recovered | p99 latency | 267 ms | 543 ms |
+| recovered | average latency | 109 ms | 135 ms |
+| recovered | wasted attempts / payment | 0.00 | 0.00 |
+| recovered | alpha tried first | 100.0% | 1.0% |
 
 How to read it, and its limits:
 
