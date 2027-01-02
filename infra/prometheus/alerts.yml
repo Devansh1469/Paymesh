@@ -91,3 +91,9 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Reconciliation has not completed in over 26 hours, so nobody is checking the providers' books."
+
+      - alert: PaymentsRecoveredAfterCrash
+        expr: (sum(increase(paymesh_payments_recovered_total[1h])) or vector(0)) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A crash left payments unsettled and the recovery sweeper had to settle them. Check the service logs for why it died, and run reconciliation."

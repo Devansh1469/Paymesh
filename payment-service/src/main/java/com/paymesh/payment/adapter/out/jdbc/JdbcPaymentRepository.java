@@ -7,8 +7,11 @@ import com.paymesh.payment.domain.PaymentRepository;
 import com.paymesh.payment.domain.PaymentStatus;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -103,5 +106,21 @@ class JdbcPaymentRepository implements PaymentRepository {
                 .param("id", id)
                 .query(JdbcPaymentRepository::map)
                 .optional();
+    }
+
+    @Override
+    public List<Payment> findProcessingBefore(Instant cutoff, int limit) {
+        return jdbc.sql("""
+                        SELECT id, merchant_id, amount_paise, method, status, provider, failure_reason,
+                               created_at, updated_at
+                          FROM payments
+                         WHERE status = 'PROCESSING' AND updated_at < :cutoff
+                         ORDER BY updated_at
+                         LIMIT :limit
+                        """)
+                .param("cutoff", Timestamps.toDb(cutoff))
+                .param("limit", limit)
+                .query(JdbcPaymentRepository::map)
+                .list();
     }
 }

@@ -1,0 +1,2 @@
+-- The recovery sweeper scans for payments stuck in PROCESSING. This keeps that scan tiny however many finished payments exist.
+CREATE INDEX payments_processing_idx ON payments (updated_at) WHERE status = 'PROCESSING';
