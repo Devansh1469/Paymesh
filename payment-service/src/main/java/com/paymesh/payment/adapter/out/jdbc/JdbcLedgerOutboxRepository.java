@@ -143,6 +143,26 @@ class JdbcLedgerOutboxRepository implements LedgerOutboxRepository {
                 .single();
     }
 
+    @Override
+    public boolean requeueCapture(UUID paymentId, Instant now) {
+        return jdbc.sql("""
+                        UPDATE ledger_outbox
+                           SET status = 'PENDING', next_attempt_at = :now, attempts = 0, completed_at = NULL, last_error = NULL
+                         WHERE kind = 'CAPTURE' AND payment_id = :id AND status IN ('DONE', 'DEAD')
+                        """)
+                .param("now", Timestamps.toDb(now)).param("id", paymentId).update() == 1;
+    }
+
+    @Override
+    public boolean requeueRefund(UUID refundId, Instant now) {
+        return jdbc.sql("""
+                        UPDATE ledger_outbox
+                           SET status = 'PENDING', next_attempt_at = :now, attempts = 0, completed_at = NULL, last_error = NULL
+                         WHERE kind = 'REFUND' AND refund_id = :id AND status IN ('DONE', 'DEAD')
+                        """)
+                .param("now", Timestamps.toDb(now)).param("id", refundId).update() == 1;
+    }
+
     private static String truncate(String text) {
         return text == null || text.length() <= MAX_ERROR_LENGTH ? text : text.substring(0, MAX_ERROR_LENGTH);
     }

@@ -165,6 +165,7 @@ services:
       # Dev-only: the demo "merchant" is a container on the private network, reached over plain http.
       PAYMESH_WEBHOOKS_ALLOW_PRIVATE_ADDRESSES: ${WEBHOOKS_ALLOW_PRIVATE:-true}
       PAYMESH_WEBHOOKS_ALLOW_INSECURE_HTTP: ${WEBHOOKS_ALLOW_INSECURE_HTTP:-true}
+      PAYMESH_RECONCILIATION_LEDGER_URL: http://ledger-service:8081
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
