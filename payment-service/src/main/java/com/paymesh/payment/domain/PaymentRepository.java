@@ -2,6 +2,8 @@ package com.paymesh.payment.domain;
 
 import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
+import java.util.List;
 
 /** Port for payment storage. */
 public interface PaymentRepository {
@@ -26,4 +28,7 @@ public interface PaymentRepository {
      * transaction.
      */
     Optional<Payment> lockById(UUID id);
+
+    /** Payments still PROCESSING that were last touched before {@code cutoff}, oldest first. */
+    List<Payment> findProcessingBefore(Instant cutoff, int limit);
 }

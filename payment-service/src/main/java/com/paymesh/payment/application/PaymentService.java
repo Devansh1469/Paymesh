@@ -102,6 +102,20 @@ public class PaymentService {
         return view(payments.findById(id).orElseThrow(() -> new PaymentNotFoundException(id)));
     }
 
+    /**
+     * Settles a payment that a crash left PROCESSING. If a provider had already approved it, it succeeded. Otherwise it
+     * is failed, and not charged again: a second charge attempt could double-charge, and a charge that did happen
+     * without being recorded is exactly what reconciliation reports for an operator to reverse.
+     *
+     * @throws IllegalStateException if the payment was settled by someone else in the meantime (compare-and-set)
+     */
+    public Payment recoverStuck(Payment stuck) {
+        return attempts.findApproval(stuck.id())
+                .map(approval -> settleSucceeded(stuck, approval.provider()))
+                .orElseGet(() -> settleFailed(stuck, stuck.fail(
+                        "interrupted before an outcome was recorded; a charge that did happen is found by reconciliation", clock)));
+    }
+
     private PaymentResult replay(CreatePaymentCommand command) {
         IdempotencyRecord existing = keys.find(command.merchantId(), command.idempotencyKey())
                 .orElseThrow(() -> new IllegalStateException("idempotency key reported as used but not found"));

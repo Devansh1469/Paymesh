@@ -141,4 +141,11 @@ paymesh:
     window-margin: 10m
     # A success must be this old before the ledger is expected to hold it (booking is asynchronous).
     ledger-settle-margin: 10m
+  payments:
+    recovery:
+      enabled: true
+      poll-interval-millis: 30000
+      # A live payment finishes in seconds, so one still PROCESSING after this long was interrupted.
+      stale-after: 5m
+      batch-size: 50
     
