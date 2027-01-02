@@ -45,6 +45,11 @@ continuously, including for tampering that keeps the books balanced.
   in the same transaction as the outcome, sent in order per payment, retried for 24 hours, replayable, and
   verifiable with a few lines of code ([docs/WEBHOOKS.md](docs/WEBHOOKS.md)). Signing secrets are encrypted at
   rest and rotate with an overlap, and merchant URLs are checked so they cannot be used to reach our own network.
+- **Reconciliation.** Each provider's settlement file is imported strictly (all or nothing, immutable) and compared
+  with our payments, refunds and the ledger. Disagreements become typed breaks with a lifecycle, including the one no
+  other check can see: a provider that charged a customer while we recorded a failure. An operator can reverse the
+  stray charge at the provider, republish an event the ledger never got, or acknowledge a break with a note
+  ([docs/RECONCILIATION.md](docs/RECONCILIATION.md)). Nothing moves money by itself.
 
 ## Architecture
 
@@ -153,7 +158,9 @@ ledger behind its own guards to check that the verifier notices.
 | [0017](docs/adr/0017-refunds-are-separate-events-booked-as-proportional-reversals.md) | Refunds are separate events, booked as proportional reversals |
 | [0018](docs/adr/0018-refunds-reserve-under-a-row-lock-and-never-give-up.md) | Refunds reserve under a row lock, and are never given up on |
 | [0019](docs/adr/0019-webhook-events-are-recorded-with-the-outcome-and-signed.md) | Webhook events are recorded with the outcome, signed, and sent only to safe URLs |
- [0020](docs/adr/0020-webhook-delivery-is-ordered-per-payment-and-at-least-once.md) | Webhook delivery is ordered per payment, at least once, and persistent |
+ | [0020](docs/adr/0020-webhook-delivery-is-ordered-per-payment-and-at-least-once.md) | Webhook delivery is ordered per payment, at least once, and persistent |
+ | [0021](docs/adr/0021-settlement-files-are-strict-immutable-evidence.md) | Settlement files are strict, all-or-nothing, immutable evidence | 
+| [0022](docs/adr/0022-reconciliation-compares-three-accounts-and-leaves-decisions-to-a-person.md) | Reconciliation compares three accounts and leaves decisions to a person |
 
 See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
 
@@ -166,12 +173,15 @@ See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
 - Providers are simulated. A real sandbox adapter, reconciliation against provider settlement files,
   refunds and merchant webhooks are the next phase.
 - Single-node Kafka, Redis and PostgreSQL. High availability is out of scope.
+- Reconciliation runs when asked; nothing schedules it, and one that has never run raises no alert.
+- A lost response still charges the customer until an operator reverses the charge (ADR-0022). Retrying the same
+  provider with the same reference before failing over would prevent most of these.
 
 ## Roadmap
 
 - [x] **Phase 1, MVP:** ledger, idempotent payments, simulated providers with failover, outbox
 - [x] **Phase 2, core:** adaptive routing, circuit breakers, rule engine, Kafka transport, invariant verifier, metrics, dashboard, benchmark
-- [ ] **Phase 3, polish:** ~~refunds~~ (done), ~~merchant webhooks~~ (done), reconciliation against provider settlement files, a real PSP sandbox adapter, chaos tests
+- [ ] **Phase 3, polish:** ~~refunds~~ (done), ~~merchant webhooks~~ (done), ~~reconciliation~~ (done), a real PSP sandbox adapter, chaos tests
 
 ## Tech stack
 Java 21, Spring Boot 4, PostgreSQL 16, Redis, Kafka, Resilience4j, Flyway, Micrometer, Prometheus,

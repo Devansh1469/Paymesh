@@ -66,6 +66,16 @@ class OutboxMetricsTest {
         public Optional<Money> captureFee(UUID paymentId) {
             throw new UnsupportedOperationException();
         }
+
+                @Override
+        public boolean requeueCapture(UUID paymentId, Instant now) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean requeueRefund(UUID refundId, Instant now) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     private final MutableClock clock = new MutableClock(Instant.parse("2026-01-01T10:00:00Z"));

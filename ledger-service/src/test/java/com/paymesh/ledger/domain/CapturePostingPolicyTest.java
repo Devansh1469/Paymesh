@@ -2,6 +2,7 @@ package com.paymesh.ledger.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.paymesh.common.events.LedgerReferences;
 import com.paymesh.common.events.PaymentCaptured;
 import com.paymesh.common.money.Money;
 import java.time.Clock;
@@ -70,6 +71,7 @@ class CapturePostingPolicyTest {
     void theReferenceIsDerivedFromThePaymentAlone() {
         UUID payment = UUID.randomUUID();
 
-        assertThat(CapturePostingPolicy.referenceFor(payment)).isEqualTo("payment:" + payment + ":capture");
+       assertThat(CapturePostingPolicy.referenceFor(payment))
+        .isEqualTo(LedgerReferences.capture(payment));
     }
 }

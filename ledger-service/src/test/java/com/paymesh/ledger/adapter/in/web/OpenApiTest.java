@@ -26,6 +26,7 @@ class OpenApiTest extends PostgresTestSupport {
                 .andExpect(jsonPath("$.paths['/journal-entries'].post").exists())
                 .andExpect(jsonPath("$.paths['/accounts/{id}/balance'].get").exists())
                 .andExpect(jsonPath("$.paths['/captures'].post").exists())
-                .andExpect(jsonPath("$.paths['/refunds'].post").exists());
+                .andExpect(jsonPath("$.paths['/refunds'].post").exists())
+                .andExpect(jsonPath("$.paths['/entries/summaries'].post").exists());
     }
 }
