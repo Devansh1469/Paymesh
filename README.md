@@ -171,18 +171,11 @@ See the [design document](docs/DESIGN.md) for failure scenarios and known gaps.
 ## Known gaps
 
 - Find them here: [docs/KNOWN_GAPS.md](docs/KNOWN_GAPS.md)
-- 
+  
 ## Roadmap
 - [x] **Phase 1, MVP:** ledger, idempotent payments, simulated providers with failover, outbox
 - [x] **Phase 2, core:** adaptive routing, circuit breakers, rule engine, Kafka transport, invariant verifier, metrics, dashboard, benchmark
 - [x] **Phase 3, polish:** refunds, merchant webhooks, reconciliation, recovery of payments a crash left unsettled
-- [ ] - [ ] **Not built, by choice:** authentication, a real PSP integration, scheduled reconciliation ([KNOWN_GAPS](docs/KNOWN_GAPS.md))
-
-## Roadmap
-
-- [x] **Phase 1, MVP:** ledger, idempotent payments, simulated providers with failover, outbox
-- [x] **Phase 2, core:** adaptive routing, circuit breakers, rule engine, Kafka transport, invariant verifier, metrics, dashboard, benchmark
-- [ ] **Phase 3, polish:** ~~refunds~~ (done), ~~merchant webhooks~~ (done), ~~reconciliation~~ (done), a real PSP sandbox adapter, chaos tests
 
 ## Tech stack
 Java 21, Spring Boot 4, PostgreSQL 16, Redis, Kafka, Resilience4j, Flyway, Micrometer, Prometheus,
